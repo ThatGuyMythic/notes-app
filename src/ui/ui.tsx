@@ -24,6 +24,8 @@ interface UiApi {
   route: Route;
   stack: Route[];
   push(r: Route): void;
+  /** Swap the current screen without adding a back step. */
+  replace(r: Route): void;
   back(): void;
   reset(r: Route): void;
   actions(title: string, items: SheetAction[]): void;
@@ -47,7 +49,23 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
     const s = history.state?.stack as Route[] | undefined;
     return s?.length ? s : [initial];
   });
-  const [sheet, setSheet] = useState<ReactNode>(null);
+  const [sheet, setSheetRaw] = useState<ReactNode>(null);
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // null closes with an exit animation; anything else opens at once
+  const setSheet = useCallback((node: ReactNode) => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    if (node === null) {
+      setClosing(true);
+      closeTimer.current = setTimeout(() => {
+        setSheetRaw(null);
+        setClosing(false);
+      }, 190);
+    } else {
+      setClosing(false);
+      setSheetRaw(node);
+    }
+  }, []);
   const sheetOpen = useRef(false);
   sheetOpen.current = sheet !== null;
   const stackRef = useRef(stack);
@@ -74,12 +92,17 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
     setStack(next);
   }, []);
 
-  const close = useCallback(() => setSheet(null), []);
+  const close = useCallback(() => setSheet(null), [setSheet]);
 
   const api: UiApi = {
     route: stack[stack.length - 1],
     stack,
     push: (r) => go([...stack, r]),
+    replace: (r) => {
+      const next = [...stack.slice(0, -1), r];
+      history.replaceState({ stack: next }, '');
+      setStack(next);
+    },
     back: () => (stack.length > 1 ? history.back() : undefined),
     reset: (r) => go([r]),
     show: setSheet,
@@ -178,7 +201,7 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
   return (
     <Ctx.Provider value={api}>
       {children}
-      {sheet}
+      {sheet && <div className={`sheet-layer${closing ? ' closing' : ''}`}>{sheet}</div>}
     </Ctx.Provider>
   );
 }

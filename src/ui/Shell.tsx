@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { onToast } from '../lib/app';
-import { Icon } from './Icon';
-import { usePrefs, useTypingFocus } from './hooks';
+import { usePrefs } from './hooks';
+import { NavProvider } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen, SoonScreen } from './Screens';
-import { useUi, type Route } from './ui';
+import { useUi } from './ui';
 
 const BASES = {
   gray: { light: ['#f2f3f5', '#ffffff', '#e6e8eb', '#1d2127', '#6b7280'], dark: ['#15171a', '#1f2226', '#2a2e33', '#eceef1', '#9aa1ab'] },
@@ -36,23 +36,9 @@ function useTheme() {
   }, [prefs.base, prefs.accent, dark]);
 }
 
-const TABS: { route: Route; label: string; icon: string }[] = [
-  { route: { name: 'home' }, label: 'Chat', icon: 'chat' },
-  { route: { name: 'soon', tab: 'calendar' }, label: 'Calendar', icon: 'calendar' },
-  { route: { name: 'folders' }, label: 'Folders', icon: 'folder' },
-  { route: { name: 'soon', tab: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
-  { route: { name: 'soon', tab: 'links' }, label: 'Links', icon: 'links' },
-  { route: { name: 'soon', tab: 'friends' }, label: 'Friends', icon: 'friends' },
-  { route: { name: 'settings' }, label: 'Settings', icon: 'settings' },
-];
-
-const same = (a: Route, b: Route) => a.name === b.name && (a.name !== 'soon' || (b.name === 'soon' && a.tab === b.tab));
-
 export function Shell() {
   useTheme();
   const ui = useUi();
-  const typing = useTypingFocus();
-  const [menu, setMenu] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
 
   useEffect(
@@ -64,11 +50,10 @@ export function Shell() {
       }),
     [],
   );
-  useEffect(() => setMenu(false), [ui.route]);
 
   const r = ui.route;
-  const root = ui.stack[0];
   return (
+    <NavProvider>
     <div className="app">
       {r.name === 'home' && <HomeScreen />}
       {r.name === 'folders' && <FoldersTab />}
@@ -77,34 +62,10 @@ export function Shell() {
       {r.name === 'settings' && <SettingsScreen />}
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
 
-      {!typing && (
-        <button className={`nav-arrow${menu ? ' open' : ''}`} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu(!menu)}>
-          <Icon name="menu" />
-        </button>
-      )}
-      {menu && (
-        <>
-          <div className="nav-backdrop" onClick={() => setMenu(false)} />
-          <nav className="nav-menu" aria-label="Tabs">
-            {TABS.map((t) => (
-              <button
-                key={t.label}
-                className={same(t.route, root) ? 'on' : ''}
-                onClick={() => {
-                  setMenu(false);
-                  ui.reset(t.route);
-                }}
-              >
-                <Icon name={t.icon} />
-                <span>{t.label}</span>
-              </button>
-            ))}
-          </nav>
-        </>
-      )}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}
       </div>
     </div>
+    </NavProvider>
   );
 }

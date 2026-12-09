@@ -2,7 +2,7 @@
 // and the actions behind the hold menus.
 import { backend } from '../services/backend';
 import { folderNameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
-import { newFolderOps, planMessage, type Ctx, type Env } from '../shared/resolver';
+import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
 import type { Entry, Op, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
 import { localLookup } from './lookup';
@@ -228,4 +228,18 @@ export async function createFolder(name: string, parentId: string | null) {
   if (problem) return problem + '.';
   await run(newFolderOps(env(), name, parentId).ops);
   return null;
+}
+
+export async function setNotePinned(id: string, pinned: boolean) {
+  return run([{ t: 'notes', op: 'update', row: { id, pinned } }]);
+}
+
+export async function createNote(folderId: string, title: string) {
+  const { folders, notes } = await own();
+  title = title.trim();
+  const problem = noteTitleProblem(title, folderId, folders, notes);
+  if (problem) return { error: problem + '.', id: null };
+  const made = newNoteOps(env(), folderId, title);
+  await run(made.ops);
+  return { error: null, id: made.noteId };
 }

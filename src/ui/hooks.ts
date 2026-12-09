@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { currentUser, sync } from '../lib/app';
 import { db } from '../lib/db';
 import type { Folder, Prefs } from '../shared/types';
@@ -46,34 +46,48 @@ export function useTypingFocus() {
 
 /**
  * Hold gesture: fires after ~450 ms without moving. Returns props to spread
- * on the element. A normal tap still calls onTap.
+ * on the element. While the finger is down the element gets data-pressing
+ * (it slowly sinks); when the hold fires it gets data-held (a short pop).
+ * A normal tap still calls onTap.
  */
+export const HOLD_MS = 450;
+
 export function useHold(onHold: () => void, onTap?: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
+  const [pressing, setPressing] = useState(false);
+  const [popped, setPopped] = useState(false);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
+    setPressing(false);
   };
-  const onPointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      if (e.button !== 0) return;
-      held.current = false;
-      start.current = { x: e.clientX, y: e.clientY };
-      clear();
-      timer.current = setTimeout(() => {
-        held.current = true;
-        navigator.vibrate?.(15);
-        onHold();
-      }, 450);
-    },
-    [onHold],
-  );
+  const fire = () => {
+    held.current = true;
+    setPressing(false);
+    setPopped(true);
+    setTimeout(() => setPopped(false), 320);
+    navigator.vibrate?.(12);
+    onHold();
+  };
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    held.current = false;
+    start.current = { x: e.clientX, y: e.clientY };
+    if (timer.current) clearTimeout(timer.current);
+    setPressing(true);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      fire();
+    }, HOLD_MS);
+  };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) clear();
+    if (timer.current && start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) clear();
   };
-  const onPointerUp = () => clear();
+  const onPointerUp = () => {
+    if (timer.current) clear();
+  };
   const onClick = (e: React.MouseEvent) => {
     if (held.current) {
       e.preventDefault();
@@ -86,12 +100,37 @@ export function useHold(onHold: () => void, onTap?: () => void) {
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     if (!held.current) {
-      clear();
-      held.current = true;
-      onHold();
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      fire();
     }
   };
-  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onPointerLeave: onPointerUp, onClick, onContextMenu };
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  return {
+    onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onPointerLeave: onPointerUp, onClick, onContextMenu,
+    'data-pressing': pressing ? '' : undefined,
+    'data-held': popped ? '' : undefined,
+  };
+}
+
+/** Latest activity per note in a folder (newest bubble, or creation). */
+export function useNoteActivity(folderId: string): Map<string, string> | undefined {
+  return useLiveQuery(async () => {
+    const notes = await db.notes.where('folder_id').equals(folderId).toArray();
+    const versions = await db.note_versions.where('note_id').anyOf(notes.map((n) => n.id)).toArray();
+    const entries = await db.entries.where('version_id').anyOf(versions.map((v) => v.id)).toArray();
+    const noteOf = new Map(versions.map((v) => [v.id, v.note_id]));
+    const out = new Map<string, string>();
+    for (const n of notes) out.set(n.id, n.updated_at > n.created_at ? n.updated_at : n.created_at);
+    for (const e of entries) {
+      const id = noteOf.get(e.version_id)!;
+      const at = e.edited_at && e.edited_at > e.created_at ? e.edited_at : e.created_at;
+      if (at > (out.get(id) ?? '')) out.set(id, at);
+    }
+    return out;
+  }, [folderId]);
 }
 
 export interface FolderActivity {

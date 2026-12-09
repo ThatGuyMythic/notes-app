@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import {
-  backend, createFolder, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  renameFolder, renameNote, savePrefs, setFolderLook, sync, toast,
+  backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
+  renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
@@ -10,7 +10,8 @@ import { folderPath } from '../shared/resolver';
 import type { Folder, Note } from '../shared/types';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
-import { timeLabel, useFolderActivity, useHold, useMyFolders, usePrefs, useSyncStatus } from './hooks';
+import { timeLabel, useFolderActivity, useHold, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
+import { NavButton } from './nav';
 import { useUi } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -93,6 +94,12 @@ function useNoteMenu() {
         },
       },
       {
+        label: n.pinned ? 'Unpin' : 'Pin to top',
+        run: async () => {
+          done(await setNotePinned(n.id, !n.pinned));
+        },
+      },
+      {
         label: 'Move',
         run: async () => {
           const to = await ui.pickFolder('Move to…', folders, { current: n.folder_id });
@@ -117,6 +124,65 @@ function Row({ onTap, onHold, children }: { onTap(): void; onHold(): void; child
   return (
     <div className="row" role="button" tabIndex={0} {...hold} onKeyDown={(e) => e.key === 'Enter' && onTap()}>
       {children}
+    </div>
+  );
+}
+
+const STICKY_COLORS = ['#fff1a6', '#ffd6e0', '#cfe6ff', '#d6f5cc', '#ffe1bd', '#e6dcff'];
+
+function hash(s: string) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+/** Notes in a folder: pinned first, then most recently active. */
+function sortNotes(notes: Note[], activity: Map<string, string> | undefined) {
+  return notes
+    .filter((n) => !n.is_central)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (activity?.get(b.id) ?? b.created_at).localeCompare(activity?.get(a.id) ?? a.created_at));
+}
+
+function Sticky({ note, onTap, onHold, current, small }: { note: Note; onTap(): void; onHold(): void; current?: boolean; small?: boolean }) {
+  const hold = useHold(onHold, onTap);
+  const h = hash(note.id);
+  const tilt = ((h % 7) - 3) * 0.6;
+  return (
+    <div
+      className={`sticky${small ? ' small' : ''}${current ? ' current' : ''}`}
+      style={{ '--sticky': STICKY_COLORS[h % STICKY_COLORS.length], '--tilt': `${tilt}deg` } as React.CSSProperties}
+      role="button"
+      tabIndex={0}
+      aria-label={`Note ${note.title}${note.pinned ? ', pinned' : ''}`}
+      onKeyDown={(e) => e.key === 'Enter' && onTap()}
+      {...hold}
+    >
+      {note.pinned && <span className="sticky-pin"><Icon name="pin" size={12} /></span>}
+      <span className="sticky-title">{note.title}</span>
+    </div>
+  );
+}
+
+/** Up to 5 stickies above a chat: pinned first, then latest. */
+function StickyStrip({ folderId, currentNoteId }: { folderId: string; currentNoteId?: string }) {
+  const ui = useUi();
+  const folders = useMyFolders() ?? [];
+  const notes = useLiveQuery(() => db.notes.where('folder_id').equals(folderId).toArray(), [folderId]) ?? [];
+  const activity = useNoteActivity(folderId);
+  const menu = useNoteMenu();
+  const list = sortNotes(notes.filter((n) => n.id !== currentNoteId), activity).slice(0, 5);
+  if (list.length === 0) return null;
+  return (
+    <div className="sticky-strip">
+      {list.map((n) => (
+        <Sticky
+          key={n.id}
+          note={n}
+          small
+          onTap={() => (currentNoteId ? ui.replace({ name: 'note', id: n.id }) : ui.push({ name: 'note', id: n.id }))}
+          onHold={() => menu(n, folders)}
+        />
+      ))}
     </div>
   );
 }
@@ -154,6 +220,7 @@ export function HomeScreen() {
         <button className="icon-btn" aria-label="Notifications" onClick={() => ui.actions('Notifications', [{ label: 'Nothing yet — reminders and invites arrive in stages 5 and 7.', disabled: true, run: () => {} }])}>
           <Icon name="bell" />
         </button>
+        <NavButton />
       </header>
       {q.trim() ? (
         <SearchPanel term={q} folders={folders ?? []} />
@@ -281,6 +348,7 @@ export function FoldersTab() {
         <h1>Folders</h1>
         <SyncDot />
         <button className="icon-btn" aria-label="New folder" onClick={add}><Icon name="plus" /></button>
+        <NavButton />
       </header>
       <div className="list">
         {top.map((f) => (
@@ -299,29 +367,43 @@ export function FoldersTab() {
 }
 
 // ---------------------------------------------------------------------------
-// A folder: its rows (sub-folders + notes) and its central note's chat
+// A folder: sticky-note grid, or its central note's chat (switch at the top)
+
+type FolderMode = 'notes' | 'chat';
+const MODE_KEY = 'folderMode';
+const readMode = (): FolderMode => {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'chat' ? 'chat' : 'notes';
+  } catch {
+    return 'notes';
+  }
+};
 
 export function FolderScreen({ id }: { id: string }) {
   const ui = useUi();
   const folders = useMyFolders() ?? [];
   const folder = folders.find((f) => f.id === id);
-  const activity = useFolderActivity();
   const folderMenu = useFolderMenu();
   const noteMenu = useNoteMenu();
   const notes = useLiveQuery(() => db.notes.where('folder_id').equals(id).toArray(), [id]) ?? [];
-  const [showRows, setShowRows] = useState(true);
+  const activity = useNoteActivity(id);
+  const [mode, setModeState] = useState<FolderMode>(readMode);
+  const setMode = (m: FolderMode) => {
+    setModeState(m);
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {
+      /* private mode: fine */
+    }
+  };
   const central = notes.find((n) => n.is_central);
-  const subs = folders
-    .filter((f) => f.parent_folder_id === id)
-    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (activity?.get(b.id)?.at ?? '').localeCompare(activity?.get(a.id)?.at ?? ''));
-  const titled = notes
-    .filter((n) => !n.is_central)
-    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at));
+  const subs = folders.filter((f) => f.parent_folder_id === id).sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
+  const stickies = sortNotes(notes, activity);
 
   if (!folder) {
     return (
       <div className="screen">
-        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Not found</h1></header>
+        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Not found</h1><NavButton /></header>
         <div className="empty"><p>This folder was deleted or hasn’t synced to this device yet.</p></div>
       </div>
     );
@@ -330,35 +412,19 @@ export function FolderScreen({ id }: { id: string }) {
   const ancestors: Folder[] = [];
   for (let f = folder.parent_folder_id ? folders.find((x) => x.id === folder.parent_folder_id) : undefined; f; f = f.parent_folder_id ? folders.find((x) => x.id === f!.parent_folder_id) : undefined) ancestors.unshift(f);
 
-  const rows = subs.length + titled.length === 0 ? null : (
-    <div className="folder-rows">
-      <button className="rows-toggle" onClick={() => setShowRows(!showRows)}>
-        {subs.length} folder{subs.length === 1 ? '' : 's'} · {titled.length} note{titled.length === 1 ? '' : 's'} {showRows ? '▴' : '▾'}
-      </button>
-      {showRows && (
-        <div className="list compact">
-          {subs.map((f) => (
-            <Row key={f.id} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => folderMenu(f, folders)}>
-              <FolderAvatar folder={f} size={32} />
-              <div className="row-main">
-                <div className="row-title">{f.name}</div>
-                <div className="row-sub">{activity?.get(f.id)?.preview || 'Empty'}</div>
-              </div>
-            </Row>
-          ))}
-          {titled.map((n) => (
-            <Row key={n.id} onTap={() => ui.push({ name: 'note', id: n.id })} onHold={() => noteMenu(n, folders)}>
-              <div className="note-icon"><Icon name="note" /></div>
-              <div className="row-main">
-                <div className="row-title">{n.title}</div>
-              </div>
-              <div className="row-time">{timeLabel(n.updated_at)}</div>
-            </Row>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  async function newNote() {
+    const title = await ui.prompt('New note', '', 'Create');
+    if (title === null) return;
+    const r = await createNote(id, title);
+    if (r.error) toast(r.error);
+    else if (r.id) ui.push({ name: 'note', id: r.id });
+  }
+  async function newSub() {
+    const name = await ui.prompt(`New folder inside ${folder!.name}`, '', 'Create');
+    if (name === null) return;
+    const err = await createFolder(name, id);
+    if (err) toast(err);
+  }
 
   return (
     <div className="screen">
@@ -375,17 +441,63 @@ export function FolderScreen({ id }: { id: string }) {
         </div>
         <SyncDot />
         <button className="icon-btn" aria-label="Folder options" onClick={() => folderMenu(folder, folders)}><Icon name="more" /></button>
+        <NavButton />
       </header>
-      <Chat
-        mode="folder"
-        folderId={id}
-        noteId={central?.id ?? null}
-        thread={central ? `n:${central.id}` : `f:${id}`}
-        label={`Adding to: ${path[path.length - 1]} (central)`}
-        folders={folders}
-        header={rows}
-        empty={<div className="empty small"><p>Type below to add to this folder’s central note.</p></div>}
-      />
+      <div className="mode-switch" role="tablist">
+        <span className="mode-thumb" data-mode={mode} />
+        <button role="tab" aria-selected={mode === 'notes'} className={mode === 'notes' ? 'on' : ''} onClick={() => setMode('notes')}>
+          <Icon name="grid" size={16} /> Notes
+        </button>
+        <button role="tab" aria-selected={mode === 'chat'} className={mode === 'chat' ? 'on' : ''} onClick={() => setMode('chat')}>
+          <Icon name="chat" size={16} /> Chat
+        </button>
+      </div>
+
+      {mode === 'notes' ? (
+        <div className="folder-grid-view" key="notes">
+          <div className="subfolder-row">
+            {subs.map((f) => (
+              <SubfolderChip key={f.id} folder={f} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => folderMenu(f, folders)} />
+            ))}
+            <button className="subfolder-chip add" onClick={newSub} aria-label="New sub-folder">
+              <Icon name="plus" size={16} /> Folder
+            </button>
+          </div>
+          <div className="sticky-grid">
+            {stickies.map((n) => (
+              <Sticky key={n.id} note={n} onTap={() => ui.push({ name: 'note', id: n.id })} onHold={() => noteMenu(n, folders)} />
+            ))}
+            <button className="sticky add" onClick={newNote} aria-label="New note">
+              <Icon name="plus" />
+              <span>Note</span>
+            </button>
+          </div>
+          {stickies.length === 0 && <p className="muted small center">No notes yet. Tap + to add one, or switch to Chat to write in this folder.</p>}
+        </div>
+      ) : (
+        <div className="folder-chat-view" key="chat">
+          <StickyStrip folderId={id} />
+          <Chat
+            mode="folder"
+            folderId={id}
+            noteId={central?.id ?? null}
+            thread={central ? `n:${central.id}` : `f:${id}`}
+            label={`Adding to: ${path[path.length - 1]} (central)`}
+            folders={folders}
+            empty={<div className="empty small"><p>Type below to add to this folder’s central note.</p></div>}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SubfolderChip({ folder, onTap, onHold }: { folder: Folder; onTap(): void; onHold(): void }) {
+  const hold = useHold(onHold, onTap);
+  return (
+    <div className="subfolder-chip" role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onTap()} {...hold}>
+      <span className="chip-avatar" style={{ background: folder.color }}>{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
+      {folder.name}
     </div>
   );
 }
@@ -402,7 +514,7 @@ export function NoteScreen({ id }: { id: string }) {
   if (note === undefined) {
     return (
       <div className="screen">
-        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Note</h1></header>
+        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Note</h1><NavButton /></header>
         <div className="empty"><p>This note was deleted or hasn’t synced to this device yet.</p></div>
       </div>
     );
@@ -424,7 +536,9 @@ export function NoteScreen({ id }: { id: string }) {
         {!note.is_central && (
           <button className="icon-btn" aria-label="Note options" onClick={() => menu(note, folders, () => ui.back())}><Icon name="more" /></button>
         )}
+        <NavButton />
       </header>
+      <StickyStrip folderId={note.folder_id} currentNoteId={note.id} />
       <Chat
         mode="note"
         folderId={note.folder_id}
@@ -460,7 +574,7 @@ export function SettingsScreen() {
 
   return (
     <div className="screen">
-      <header className="top"><h1>Settings</h1></header>
+      <header className="top"><h1>Settings</h1><NavButton /></header>
       <div className="settings">
         <section>
           <h4>Appearance</h4>
@@ -546,7 +660,7 @@ export function SoonScreen({ tab }: { tab: keyof typeof SOON }) {
   const [name, stage] = SOON[tab];
   return (
     <div className="screen">
-      <header className="top"><h1>{name}</h1></header>
+      <header className="top"><h1>{name}</h1><NavButton /></header>
       <div className="empty"><p>{name} arrives in stage {stage}.</p></div>
     </div>
   );

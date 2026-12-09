@@ -73,13 +73,16 @@ Open it from the home-screen icon after installing, so it runs as an app and kee
    add items with the new-line button (↵) and more `- item` lines. Tap items to tick them.
 7. Tap ⇄ to put the next bubble on the left. Hold a bubble → Edit, Merge into this,
    Move to the other side, Delete. After "Merge into this", send `+more text`.
-8. Folders tab (arrow on the right edge → Folders): hold a row → rename, move, color, icon, delete.
-   `main` can't be renamed, moved or deleted.
-9. Search from the home screen: titles, bubble text and checklist items; filters for type,
+8. Menu: the ⌄ button at the top right drops the tab list down the right side.
+   Folders tab: hold a row → rename, move, color, icon, delete. `main` can't be renamed, moved or deleted.
+9. Open a folder: the **Notes / Chat** switch at the top. Notes shows sub-folders in a row and the
+   notes as sticky notes, 5 per row (+ makes a new one). Chat shows the folder's own chat with up to
+   5 stickies across the top. Hold a sticky → rename, pin to top, move, delete. Pinned stickies come first.
+10. Search from the home screen: titles, bubble text and checklist items; filters for type,
    folder and dates.
-10. Airplane mode: send a few messages, close and reopen the app — they're still there.
+11. Airplane mode: send a few messages, close and reopen the app — they're still there.
     Turn the network back on — the dot at the top turns green when they're synced.
-11. Sign in on a second device: everything appears there too.
+12. Sign in on a second device: everything appears there too.
 
 ## Develop
 
