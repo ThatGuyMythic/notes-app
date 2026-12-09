@@ -1,0 +1,369 @@
+// Turns a parsed message into database changes plus the reply text.
+// Works against a small Lookup interface so the same code can run in the
+// browser (local database) and in the texting-number service (server).
+import { folderNameProblem, noteTitleProblem } from './naming';
+import { parseMessage, type Content, type Parsed } from './parser';
+import type { Entry, EntryItem, Folder, Note, NoteVersion, Op, Side } from './types';
+
+export interface Lookup {
+  /** All of the user's own folders. */
+  folders(): Promise<Folder[]>;
+  /** All notes in those folders, central notes included. */
+  notes(): Promise<Note[]>;
+  currentVersion(noteId: string): Promise<NoteVersion | undefined>;
+  entries(versionId: string): Promise<Entry[]>;
+  items(entryId: string): Promise<EntryItem[]>;
+}
+
+export interface Env {
+  userId: string;
+  now(): string;
+  newId(): string;
+}
+
+export interface Ctx {
+  /** home = home chat / texting number; folder = a folder's chat (central note); note = an open note */
+  mode: 'home' | 'folder' | 'note';
+  /** The current folder (main at home). */
+  folderId: string;
+  /** The open note (note mode only). */
+  noteId?: string | null;
+  /** Side for the next bubble. */
+  side: Side;
+  /** Bubble picked with "Merge into this". */
+  mergeTargetId?: string | null;
+}
+
+export interface Plan {
+  ok: boolean;
+  ops: Op[];
+  reply: string;
+  /** Where the reply's "Open" link goes. */
+  open?: { folderId: string; noteId?: string };
+  /** Switch the screen there now (spec: switching to a folder or note by name). */
+  navigate?: boolean;
+  /** The note whose current version received a bubble, if any. */
+  landedNoteId?: string;
+}
+
+export const FOLDER_COLORS = ['#7aa7d9', '#8cc7a1', '#e3a76f', '#c792ea', '#e57c7c', '#6cc3c9', '#d4b85a', '#9aa5b1'];
+
+const eq = (a: string | null | undefined, b: string) => (a ?? '').toLowerCase() === b.toLowerCase();
+const fail = (reply: string): Plan => ({ ok: false, ops: [], reply });
+const hasContent = (c: Content) => c.text !== null || c.list !== null;
+
+export function folderPath(folderId: string, folders: Folder[]): string[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const out: string[] = [];
+  let cur: Folder | undefined = byId.get(folderId);
+  for (let i = 0; cur && i < 64; i++) {
+    out.unshift(cur.name);
+    cur = cur.parent_folder_id ? byId.get(cur.parent_folder_id) : undefined;
+  }
+  return out;
+}
+
+/** Human label for a note, e.g. `"plan" in ideas` or `ideas (central)`. */
+export function noteLabel(note: Note, folders: Folder[]) {
+  const folder = folders.find((f) => f.id === note.folder_id);
+  const fname = folder ? `"${folder.name}"` : 'a folder';
+  return note.is_central ? `${fname} (central)` : `"${note.title}" in ${fname}`;
+}
+
+function snippet(s: string, n = 24) {
+  const one = s.replace(/\s+/g, ' ').trim();
+  return one.length > n ? one.slice(0, n - 1) + '…' : one;
+}
+
+export function newFolderOps(env: Env, name: string, parentId: string | null, color?: string) {
+  const now = env.now();
+  const folderId = env.newId();
+  const centralId = env.newId();
+  const versionId = env.newId();
+  const ops: Op[] = [
+    {
+      t: 'folders',
+      op: 'insert',
+      row: {
+        id: folderId, owner_id: env.userId, parent_folder_id: parentId, name,
+        color: color ?? FOLDER_COLORS[Math.floor(Math.random() * FOLDER_COLORS.length)],
+        avatar: null, pinned: false, is_shared: false, is_main: false, created_at: now, updated_at: now,
+      },
+    },
+    {
+      t: 'notes',
+      op: 'insert',
+      row: {
+        id: centralId, folder_id: folderId, author_id: env.userId, type: 'chat', title: null,
+        is_central: true, pinned: false, created_at: now, updated_at: now,
+      },
+    },
+    {
+      t: 'note_versions',
+      op: 'insert',
+      row: { id: versionId, note_id: centralId, version_number: 1, label: null, is_current: true, created_at: now, updated_at: now },
+    },
+  ];
+  return { ops, folderId, centralId, versionId };
+}
+
+export function newNoteOps(env: Env, folderId: string, title: string) {
+  const now = env.now();
+  const noteId = env.newId();
+  const versionId = env.newId();
+  const ops: Op[] = [
+    {
+      t: 'notes',
+      op: 'insert',
+      row: {
+        id: noteId, folder_id: folderId, author_id: env.userId, type: 'chat', title,
+        is_central: false, pinned: false, created_at: now, updated_at: now,
+      },
+    },
+    {
+      t: 'note_versions',
+      op: 'insert',
+      row: { id: versionId, note_id: noteId, version_number: 1, label: null, is_current: true, created_at: now, updated_at: now },
+    },
+  ];
+  return { ops, noteId, versionId };
+}
+
+/** Ops that put a message's content into a version. `existing` is that version's entries (empty for a new version). */
+async function contentOps(
+  env: Env,
+  lookup: Lookup,
+  versionId: string,
+  existing: Entry[],
+  content: Content,
+  side: Side,
+): Promise<{ ops: Op[]; what: string }> {
+  const now = env.now();
+  if (content.list) {
+    const list = existing.find((e) => e.type === 'checklist' && eq(e.body, content.list!.name));
+    if (list) {
+      const items = await lookup.items(list.id);
+      let pos = items.reduce((m, i) => Math.max(m, i.position), -1);
+      const ops: Op[] = content.list.items.map((text) => ({
+        t: 'entry_items', op: 'insert',
+        row: { id: env.newId(), entry_id: list.id, text, done: false, position: ++pos, created_at: now, updated_at: now },
+      }));
+      const n = content.list.items.length;
+      return { ops, what: `Added ${n} item${n === 1 ? '' : 's'} to list "${list.body}"` };
+    }
+    const entryId = env.newId();
+    const ops: Op[] = [
+      {
+        t: 'entries', op: 'insert',
+        row: {
+          id: entryId, version_id: versionId, author_id: env.userId, side, type: 'checklist',
+          body: content.list.name, created_at: now, edited_at: null, updated_at: now,
+        },
+      },
+      ...content.list.items.map((text, i): Op => ({
+        t: 'entry_items', op: 'insert',
+        row: { id: env.newId(), entry_id: entryId, text, done: false, position: i, created_at: now, updated_at: now },
+      })),
+    ];
+    const n = content.list.items.length;
+    return { ops, what: `Started list "${content.list.name}" (${n} item${n === 1 ? '' : 's'})` };
+  }
+  const ops: Op[] = [
+    {
+      t: 'entries', op: 'insert',
+      row: {
+        id: env.newId(), version_id: versionId, author_id: env.userId, side, type: 'text',
+        body: content.text ?? '', created_at: now, edited_at: null, updated_at: now,
+      },
+    },
+  ];
+  return { ops, what: 'Added your message' };
+}
+
+async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content, side: Side, folders: Folder[]): Promise<Plan> {
+  const version = await lookup.currentVersion(note.id);
+  if (!version) return fail('That note has no current version yet. Nothing saved.');
+  const existing = await lookup.entries(version.id);
+  const { ops, what } = await contentOps(env, lookup, version.id, existing, content, side);
+  return {
+    ok: true, ops,
+    reply: `${what} to ${noteLabel(note, folders)}.`,
+    open: { folderId: note.folder_id, noteId: note.is_central ? undefined : note.id },
+    landedNoteId: note.id,
+  };
+}
+
+const notYet = (what: string, stage: number) => fail(`${what} arrive${what.endsWith('s') ? '' : 's'} in stage ${stage}. Nothing saved.`);
+
+export async function planMessage(text: string, ctx: Ctx, lookup: Lookup, env: Env): Promise<Plan> {
+  const parsed = parseMessage(text, ctx.mode === 'home' ? 'home' : 'inline');
+  return planParsed(parsed, ctx, lookup, env);
+}
+
+export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: Env): Promise<Plan> {
+  const folders = await lookup.folders();
+  const notes = await lookup.notes();
+  const findFolder = (name: string) => folders.find((f) => eq(f.name, name));
+  const titled = notes.filter((n) => !n.is_central);
+  const central = (folderId: string) => notes.find((n) => n.folder_id === folderId && n.is_central);
+  const fname = (id: string) => `"${folders.find((f) => f.id === id)?.name ?? '?'}"`;
+
+  switch (parsed.kind) {
+    case 'empty':
+      return fail('');
+    case 'error':
+      return fail(`${parsed.message} Nothing saved.`);
+    case 'undo':
+      return notYet('Undo', 3);
+    case 'pin':
+    case 'unpin':
+      return notYet('Pinned searches', 3);
+    case 'newVersion':
+      return notYet('Versions', 4);
+
+    case 'createFolder': {
+      let parentId: string | null = null;
+      if (parsed.parent !== null) {
+        const parent = findFolder(parsed.parent);
+        if (!parent) return fail(`No folder named "${parsed.parent}". Nothing saved.`);
+        parentId = parent.id;
+      }
+      const problem = folderNameProblem(parsed.name, folders, titled);
+      if (problem) return fail(`${problem}. Nothing saved.`);
+      const made = newFolderOps(env, parsed.name, parentId);
+      const where = parentId ? ` inside ${fname(parentId)}` : '';
+      if (!hasContent(parsed.content)) {
+        return { ok: true, ops: made.ops, reply: `Created folder "${parsed.name}"${where}.`, open: { folderId: made.folderId } };
+      }
+      const c = await contentOps(env, lookup, made.versionId, [], parsed.content, ctx.side);
+      return {
+        ok: true,
+        ops: [...made.ops, ...c.ops],
+        reply: `Created folder "${parsed.name}"${where} and ${c.what.charAt(0).toLowerCase() + c.what.slice(1)} to its central note.`,
+        open: { folderId: made.folderId },
+        landedNoteId: made.centralId,
+      };
+    }
+
+    case 'createNote': {
+      let folderId = ctx.folderId;
+      if (parsed.folder !== null) {
+        const f = findFolder(parsed.folder);
+        if (!f) return fail(`No folder named "${parsed.folder}". Nothing saved.`);
+        folderId = f.id;
+      }
+      const problem = noteTitleProblem(parsed.title, folderId, folders, notes);
+      if (problem) {
+        const exists = titled.some((n) => n.folder_id === folderId && eq(n.title, parsed.title));
+        const hint = exists ? ` Send "${folders.find((f) => f.id === folderId)?.name} ${parsed.title}" to add to it.` : '';
+        return fail(`${problem}.${hint} Nothing saved.`);
+      }
+      const made = newNoteOps(env, folderId, parsed.title);
+      if (!hasContent(parsed.content)) {
+        return { ok: true, ops: made.ops, reply: `Created note "${parsed.title}" in ${fname(folderId)}.`, open: { folderId, noteId: made.noteId } };
+      }
+      const c = await contentOps(env, lookup, made.versionId, [], parsed.content, ctx.side);
+      return {
+        ok: true,
+        ops: [...made.ops, ...c.ops],
+        reply: `Created note "${parsed.title}" in ${fname(folderId)} and ${c.what.charAt(0).toLowerCase() + c.what.slice(1)} to it.`,
+        open: { folderId, noteId: made.noteId },
+        landedNoteId: made.noteId,
+      };
+    }
+
+    case 'target': {
+      const { name, content } = parsed;
+      // (1) exact folder: switch to it, add any lines to its central note
+      const folder = findFolder(name);
+      if (folder) {
+        const c = central(folder.id);
+        if (!hasContent(content) || !c) {
+          return { ok: true, ops: [], reply: `Switched to "${folder.name}".`, open: { folderId: folder.id }, navigate: true };
+        }
+        const plan = await addToNote(env, lookup, c, content, ctx.side, folders);
+        return { ...plan, reply: plan.reply.replace(/\.$/, '') + ' and switched there.', navigate: true };
+      }
+      // (2) "folder title"
+      const words = name.split(' ');
+      for (let i = 1; i < words.length; i++) {
+        const f = findFolder(words.slice(0, i).join(' '));
+        if (!f) continue;
+        const title = words.slice(i).join(' ');
+        const note = titled.find((n) => n.folder_id === f.id && eq(n.title, title));
+        if (note) return noteTarget(note);
+      }
+      // (3)/(4) note title
+      const matches = titled.filter((n) => eq(n.title, name));
+      if (matches.length === 1) return noteTarget(matches[0]);
+      if (matches.length > 1) {
+        const where = matches.map((n) => folders.find((f) => f.id === n.folder_id)?.name ?? '?').join(', ');
+        return fail(`"${name}" is a note in several folders (${where}). Resend as "folder ${name}". Nothing saved.`);
+      }
+      // (5)
+      return fail(`Nothing found for "${name}". Nothing saved. Start with # for a new folder or * for a new note.`);
+
+      async function noteTarget(note: Note): Promise<Plan> {
+        if (!hasContent(content)) {
+          return {
+            ok: true, ops: [], reply: `Opened ${noteLabel(note, folders)}.`,
+            open: { folderId: note.folder_id, noteId: note.id }, navigate: true,
+          };
+        }
+        return addToNote(env, lookup, note, content, ctx.side, folders);
+      }
+    }
+
+    case 'content': {
+      if (parsed.ifFolder && findFolder(parsed.ifFolder.folder)) {
+        const f = parsed.ifFolder;
+        const as: Parsed =
+          f.command === 'createFolder'
+            ? { kind: 'createFolder', parent: f.folder, name: f.name, content: f.content }
+            : f.command === 'createNote'
+              ? { kind: 'createNote', folder: f.folder, title: f.name, content: f.content }
+              : { kind: 'newVersion', folder: f.folder, title: f.name, content: f.content };
+        return planParsed(as, ctx, lookup, env);
+      }
+      if (parsed.error) return fail(`${parsed.error} Nothing saved.`);
+      const note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : central(ctx.folderId);
+      if (!note) return fail('That note is not available on this device yet. Nothing saved.');
+      return addToNote(env, lookup, note, parsed.content, ctx.side, folders);
+    }
+
+    case 'merge': {
+      if (ctx.mode === 'home') return fail('Open a note first, then use + to merge into a bubble. Nothing saved.');
+      const note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : central(ctx.folderId);
+      const version = note && (await lookup.currentVersion(note.id));
+      if (!note || !version) return fail('Nothing to merge into. Nothing saved.');
+      const entries = (await lookup.entries(version.id)).filter((e) => e.type === 'text' || e.type === 'checklist');
+      const target =
+        entries.find((e) => e.id === ctx.mergeTargetId) ??
+        [...entries].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1);
+      if (!target) return fail('There is no bubble to merge into yet. Nothing saved.');
+      const now = env.now();
+      const c = parsed.content;
+      if (target.type === 'text') {
+        if (c.list) return fail("A checklist can't be merged into a text bubble. Nothing saved.");
+        return {
+          ok: true,
+          ops: [{ t: 'entries', op: 'update', row: { id: target.id, body: `${target.body}\n${c.text}`, edited_at: now } }],
+          reply: `Merged into the bubble "${snippet(target.body)}".`,
+          landedNoteId: note.id,
+        };
+      }
+      const newItems = c.list ? c.list.items : (c.text ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const items = await lookup.items(target.id);
+      let pos = items.reduce((m, i) => Math.max(m, i.position), -1);
+      return {
+        ok: true,
+        ops: newItems.map((t): Op => ({
+          t: 'entry_items', op: 'insert',
+          row: { id: env.newId(), entry_id: target.id, text: t, done: false, position: ++pos, created_at: now, updated_at: now },
+        })),
+        reply: `Merged ${newItems.length} item${newItems.length === 1 ? '' : 's'} into list "${target.body}".`,
+        landedNoteId: note.id,
+      };
+    }
+  }
+}

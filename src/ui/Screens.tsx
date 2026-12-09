@@ -1,0 +1,553 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useEffect, useState } from 'react';
+import {
+  backend, createFolder, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
+  renameFolder, renameNote, savePrefs, setFolderLook, sync, toast,
+} from '../lib/app';
+import { db, requestPersistence } from '../lib/db';
+import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
+import { folderPath } from '../shared/resolver';
+import type { Folder, Note } from '../shared/types';
+import { Chat } from './Chat';
+import { Icon } from './Icon';
+import { timeLabel, useFolderActivity, useHold, useMyFolders, usePrefs, useSyncStatus } from './hooks';
+import { useUi } from './ui';
+
+// ---------------------------------------------------------------------------
+// shared bits
+
+export function FolderAvatar({ folder, size = 40 }: { folder: Folder; size?: number }) {
+  return (
+    <div className="avatar" style={{ background: folder.color, width: size, height: size, fontSize: size * 0.45 }}>
+      {folder.avatar || folder.name.charAt(0).toUpperCase()}
+    </div>
+  );
+}
+
+function descendants(id: string, folders: Folder[]) {
+  const out = new Set([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const f of folders) if (f.parent_folder_id && out.has(f.parent_folder_id) && !out.has(f.id)) { out.add(f.id); grew = true; }
+  }
+  return out;
+}
+
+function useFolderMenu() {
+  const ui = useUi();
+  return (f: Folder, folders: Folder[]) => {
+    const done = (err: string | null) => err && toast(err);
+    ui.actions(f.name, [
+      {
+        label: 'Rename', disabled: f.is_main, hint: f.is_main ? 'main is fixed' : undefined,
+        run: async () => {
+          const name = await ui.prompt('Rename folder', f.name);
+          if (name !== null) done(await renameFolder(f.id, name));
+        },
+      },
+      {
+        label: 'Move', disabled: f.is_main,
+        run: async () => {
+          const to = await ui.pickFolder('Move to…', folders, { allowTop: true, exclude: descendants(f.id, folders), current: f.parent_folder_id });
+          if (to !== undefined) done(await moveFolder(f.id, to));
+        },
+      },
+      {
+        label: 'Color',
+        run: async () => {
+          const c = await ui.pickColor(f.color);
+          if (c) done(await setFolderLook(f.id, { color: c }));
+        },
+      },
+      {
+        label: 'Icon (emoji or letter)',
+        run: async () => {
+          const a = await ui.prompt('Folder icon — one emoji or letter, empty for the first letter', f.avatar ?? '');
+          if (a !== null) done(await setFolderLook(f.id, { avatar: [...a.trim()].slice(0, 2).join('') || null }));
+        },
+      },
+      {
+        label: 'Delete', danger: true, disabled: f.is_main,
+        run: async () => {
+          if (await ui.confirm(`"${f.name}" and everything inside it (sub-folders, notes, bubbles) will be deleted permanently.`)) {
+            done(await deleteFolder(f.id));
+            if (ui.route.name === 'folder' && ui.route.id === f.id) ui.back();
+          }
+        },
+      },
+    ]);
+  };
+}
+
+function useNoteMenu() {
+  const ui = useUi();
+  return (n: Note, folders: Folder[], after?: () => void) => {
+    const done = (err: string | null) => err && toast(err);
+    ui.actions(n.title ?? 'central', [
+      {
+        label: 'Rename',
+        run: async () => {
+          const t = await ui.prompt('Rename note', n.title ?? '');
+          if (t !== null) done(await renameNote(n.id, t));
+        },
+      },
+      {
+        label: 'Move',
+        run: async () => {
+          const to = await ui.pickFolder('Move to…', folders, { current: n.folder_id });
+          if (to) done(await moveNote(n.id, to));
+        },
+      },
+      {
+        label: 'Delete', danger: true,
+        run: async () => {
+          if (await ui.confirm(`"${n.title}" and all its bubbles will be deleted permanently.`)) {
+            done(await deleteNote(n.id));
+            after?.();
+          }
+        },
+      },
+    ]);
+  };
+}
+
+function Row({ onTap, onHold, children }: { onTap(): void; onHold(): void; children: React.ReactNode }) {
+  const hold = useHold(onHold, onTap);
+  return (
+    <div className="row" role="button" tabIndex={0} {...hold} onKeyDown={(e) => e.key === 'Enter' && onTap()}>
+      {children}
+    </div>
+  );
+}
+
+function SyncDot() {
+  const s = useSyncStatus();
+  const label = !s.online ? `Offline · ${s.pending} waiting` : s.pending ? `Syncing ${s.pending}…` : 'Synced';
+  return <span className={`sync-dot ${!s.online ? 'off' : s.pending ? 'busy' : 'ok'}`} title={label} aria-label={label} />;
+}
+
+// ---------------------------------------------------------------------------
+// Home
+
+export function HomeScreen() {
+  const ui = useUi();
+  const prefs = usePrefs();
+  const folders = useMyFolders();
+  const [q, setQ] = useState('');
+  const main = folders?.find((f) => f.is_main);
+  const home = folders?.find((f) => f.id === prefs.autoOpenFolderId) ?? main;
+  const central = useLiveQuery(
+    () => (home ? db.notes.where('folder_id').equals(home.id).filter((n) => n.is_central).first() : undefined),
+    [home?.id],
+  );
+
+  return (
+    <div className="screen">
+      <header className="top">
+        <div className="search-bar">
+          <Icon name="search" size={18} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notes" enterKeyHint="search" />
+          {q && <button className="icon-btn small" aria-label="Clear search" onClick={() => setQ('')}><Icon name="close" size={16} /></button>}
+        </div>
+        <SyncDot />
+        <button className="icon-btn" aria-label="Notifications" onClick={() => ui.actions('Notifications', [{ label: 'Nothing yet — reminders and invites arrive in stages 5 and 7.', disabled: true, run: () => {} }])}>
+          <Icon name="bell" />
+        </button>
+      </header>
+      {q.trim() ? (
+        <SearchPanel term={q} folders={folders ?? []} />
+      ) : !folders || !main ? (
+        <FirstSync />
+      ) : (
+        <Chat
+          mode="home"
+          folderId={main.id}
+          noteId={central?.id ?? null}
+          thread="home"
+          label={home && home.id !== main.id ? `Home · showing ${home.name}` : 'Home · line 1 picks where it goes'}
+          folders={folders}
+          empty={<HomeHelp />}
+        />
+      )}
+    </div>
+  );
+}
+
+function FirstSync() {
+  const s = useSyncStatus();
+  return (
+    <div className="empty">
+      <p>{s.online ? 'Getting your notes ready…' : 'You are offline. Your notes will appear after the first sync.'}</p>
+      {s.lastError && <p className="muted">{s.lastError}</p>}
+    </div>
+  );
+}
+
+function HomeHelp() {
+  return (
+    <div className="help">
+      <p><b>Line 1 says where, the rest is the note.</b></p>
+      <p><code>#ideas</code> new folder · <code>work #q1</code> folder inside work</p>
+      <p><code>*shopping</code> new note in main · <code>work *plan</code> note in work</p>
+      <p><code>ideas</code> + more lines adds to that folder · <code>work plan</code> adds to a note</p>
+      <p>Lines starting with <code>-</code> make a checklist (it asks for a list name).</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
+  const ui = useUi();
+  const [filters, setFilters] = useState<SearchFilters>({ type: 'all' });
+  const [groups, setGroups] = useState<SearchGroup[] | null>(null);
+  const version = useLiveQuery(() => db.entries.count(), []);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => search(db, term, filters).then((g) => live && setGroups(g)), 120);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [term, filters, version]);
+
+  const open = (n: Note) => (n.is_central ? ui.push({ name: 'folder', id: n.folder_id }) : ui.push({ name: 'note', id: n.id }));
+
+  return (
+    <div className="search-panel">
+      <div className="filters">
+        <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value as SearchType })} aria-label="Type">
+          <option value="all">Everything</option>
+          <option value="titles">Note titles</option>
+          <option value="text">Text bubbles</option>
+          <option value="checklists">Checklists</option>
+        </select>
+        <select value={filters.folderId ?? ''} onChange={(e) => setFilters({ ...filters, folderId: e.target.value || null })} aria-label="Folder">
+          <option value="">All folders</option>
+          {folders.map((f) => ({ f, p: folderPath(f.id, folders).join(' › ') })).sort((a, b) => a.p.localeCompare(b.p)).map(({ f, p }) => (
+            <option key={f.id} value={f.id}>{p}</option>
+          ))}
+        </select>
+        <input type="date" aria-label="From" value={filters.from ?? ''} onChange={(e) => setFilters({ ...filters, from: e.target.value || null })} />
+        <input type="date" aria-label="To" value={filters.to ?? ''} onChange={(e) => setFilters({ ...filters, to: e.target.value || null })} />
+      </div>
+      {groups && groups.length === 0 && <div className="empty"><p>No matches for “{term.trim()}”.</p></div>}
+      {groups?.map((g) => (
+        <section key={g.folder.id} className="result-group">
+          <h4>{g.path.join(' › ')}</h4>
+          {g.hits.map((h) => (
+            <button key={h.note.id} className="result" onClick={() => open(h.note)}>
+              <div className="result-title">
+                {h.label}
+                {h.matches > 1 && <span className="muted"> · {h.matches} matches</span>}
+              </div>
+              <div className="result-snippet">
+                {h.snippet.slice(0, h.matchStart)}
+                <mark>{h.snippet.slice(h.matchStart, h.matchStart + h.matchLength)}</mark>
+                {h.snippet.slice(h.matchStart + h.matchLength)}
+              </div>
+            </button>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Folders tab
+
+export function FoldersTab() {
+  const ui = useUi();
+  const folders = useMyFolders() ?? [];
+  const activity = useFolderActivity();
+  const menu = useFolderMenu();
+  const top = folders
+    .filter((f) => !f.parent_folder_id)
+    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (activity?.get(b.id)?.at ?? '').localeCompare(activity?.get(a.id)?.at ?? ''));
+
+  async function add() {
+    const name = await ui.prompt('New folder', '', 'Create');
+    if (name === null) return;
+    const err = await createFolder(name, null);
+    if (err) toast(err);
+  }
+
+  return (
+    <div className="screen">
+      <header className="top">
+        <h1>Folders</h1>
+        <SyncDot />
+        <button className="icon-btn" aria-label="New folder" onClick={add}><Icon name="plus" /></button>
+      </header>
+      <div className="list">
+        {top.map((f) => (
+          <Row key={f.id} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => menu(f, folders)}>
+            <FolderAvatar folder={f} />
+            <div className="row-main">
+              <div className="row-title">{f.name}</div>
+              <div className="row-sub">{activity?.get(f.id)?.preview || 'Empty'}</div>
+            </div>
+            <div className="row-time">{activity?.get(f.id) ? timeLabel(activity.get(f.id)!.at) : ''}</div>
+          </Row>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A folder: its rows (sub-folders + notes) and its central note's chat
+
+export function FolderScreen({ id }: { id: string }) {
+  const ui = useUi();
+  const folders = useMyFolders() ?? [];
+  const folder = folders.find((f) => f.id === id);
+  const activity = useFolderActivity();
+  const folderMenu = useFolderMenu();
+  const noteMenu = useNoteMenu();
+  const notes = useLiveQuery(() => db.notes.where('folder_id').equals(id).toArray(), [id]) ?? [];
+  const [showRows, setShowRows] = useState(true);
+  const central = notes.find((n) => n.is_central);
+  const subs = folders
+    .filter((f) => f.parent_folder_id === id)
+    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (activity?.get(b.id)?.at ?? '').localeCompare(activity?.get(a.id)?.at ?? ''));
+  const titled = notes
+    .filter((n) => !n.is_central)
+    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updated_at.localeCompare(a.updated_at));
+
+  if (!folder) {
+    return (
+      <div className="screen">
+        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Not found</h1></header>
+        <div className="empty"><p>This folder was deleted or hasn’t synced to this device yet.</p></div>
+      </div>
+    );
+  }
+  const path = folderPath(id, folders);
+  const ancestors: Folder[] = [];
+  for (let f = folder.parent_folder_id ? folders.find((x) => x.id === folder.parent_folder_id) : undefined; f; f = f.parent_folder_id ? folders.find((x) => x.id === f!.parent_folder_id) : undefined) ancestors.unshift(f);
+
+  const rows = subs.length + titled.length === 0 ? null : (
+    <div className="folder-rows">
+      <button className="rows-toggle" onClick={() => setShowRows(!showRows)}>
+        {subs.length} folder{subs.length === 1 ? '' : 's'} · {titled.length} note{titled.length === 1 ? '' : 's'} {showRows ? '▴' : '▾'}
+      </button>
+      {showRows && (
+        <div className="list compact">
+          {subs.map((f) => (
+            <Row key={f.id} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => folderMenu(f, folders)}>
+              <FolderAvatar folder={f} size={32} />
+              <div className="row-main">
+                <div className="row-title">{f.name}</div>
+                <div className="row-sub">{activity?.get(f.id)?.preview || 'Empty'}</div>
+              </div>
+            </Row>
+          ))}
+          {titled.map((n) => (
+            <Row key={n.id} onTap={() => ui.push({ name: 'note', id: n.id })} onHold={() => noteMenu(n, folders)}>
+              <div className="note-icon"><Icon name="note" /></div>
+              <div className="row-main">
+                <div className="row-title">{n.title}</div>
+              </div>
+              <div className="row-time">{timeLabel(n.updated_at)}</div>
+            </Row>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="screen">
+      <header className="top">
+        <button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button>
+        <FolderAvatar folder={folder} size={32} />
+        <div className="title-block">
+          <div className="crumbs">
+            {ancestors.map((a) => (
+              <button key={a.id} className="crumb" onClick={() => ui.push({ name: 'folder', id: a.id })}>{a.name} ›</button>
+            ))}
+          </div>
+          <h1>{folder.name}</h1>
+        </div>
+        <SyncDot />
+        <button className="icon-btn" aria-label="Folder options" onClick={() => folderMenu(folder, folders)}><Icon name="more" /></button>
+      </header>
+      <Chat
+        mode="folder"
+        folderId={id}
+        noteId={central?.id ?? null}
+        thread={central ? `n:${central.id}` : `f:${id}`}
+        label={`Adding to: ${path[path.length - 1]} (central)`}
+        folders={folders}
+        header={rows}
+        empty={<div className="empty small"><p>Type below to add to this folder’s central note.</p></div>}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A chat note
+
+export function NoteScreen({ id }: { id: string }) {
+  const ui = useUi();
+  const folders = useMyFolders() ?? [];
+  const note = useLiveQuery(() => db.notes.get(id), [id]);
+  const version = useLiveQuery(() => db.note_versions.where('note_id').equals(id).toArray(), [id]);
+  const menu = useNoteMenu();
+  if (note === undefined) {
+    return (
+      <div className="screen">
+        <header className="top"><button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button><h1>Note</h1></header>
+        <div className="empty"><p>This note was deleted or hasn’t synced to this device yet.</p></div>
+      </div>
+    );
+  }
+  const folder = folders.find((f) => f.id === note.folder_id);
+  const current = version?.find((v) => v.is_current);
+  return (
+    <div className="screen">
+      <header className="top">
+        <button className="icon-btn" aria-label="Back" onClick={ui.back}><Icon name="back" /></button>
+        <div className="title-block">
+          <div className="crumbs">
+            {folder && <button className="crumb" onClick={() => ui.push({ name: 'folder', id: folder.id })}>{folderPath(folder.id, folders).join(' › ')} ›</button>}
+          </div>
+          <h1>{note.title ?? 'central'}</h1>
+        </div>
+        {current && <span className="version-tag" title="Versions arrive in stage 4">v{current.version_number}</span>}
+        <SyncDot />
+        {!note.is_central && (
+          <button className="icon-btn" aria-label="Note options" onClick={() => menu(note, folders, () => ui.back())}><Icon name="more" /></button>
+        )}
+      </header>
+      <Chat
+        mode="note"
+        folderId={note.folder_id}
+        noteId={note.id}
+        thread={`n:${note.id}`}
+        label={`Adding to: ${note.title ?? 'central'}`}
+        folders={folders}
+        empty={<div className="empty small"><p>Empty note. Type below — Enter sends, the ⇄ button flips sides.</p></div>}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+
+const ACCENTS = ['#5aa9e6', '#4f8ef7', '#3bb39e', '#8f7ae6', '#e07aa3', '#e59a4f'];
+
+export function SettingsScreen() {
+  const ui = useUi();
+  const prefs = usePrefs();
+  const folders = useMyFolders() ?? [];
+  const status = useSyncStatus();
+  const profile = useLiveQuery(() => db.profiles.get(currentUser() ?? ''), []);
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setPersisted);
+  }, []);
+  const set = async (patch: Parameters<typeof savePrefs>[0]) => {
+    const err = await savePrefs(patch);
+    if (err) toast(err);
+  };
+
+  return (
+    <div className="screen">
+      <header className="top"><h1>Settings</h1></header>
+      <div className="settings">
+        <section>
+          <h4>Appearance</h4>
+          <div className="seg">
+            {(['system', 'light', 'dark'] as const).map((t) => (
+              <button key={t} className={prefs.theme === t ? 'on' : ''} onClick={() => set({ theme: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
+            ))}
+          </div>
+          <label className="setting-label">Accent</label>
+          <div className="swatches">
+            {ACCENTS.map((c) => (
+              <button key={c} className={`swatch${prefs.accent === c ? ' on' : ''}`} style={{ background: c }} aria-label={`Accent ${c}`} onClick={() => set({ accent: c })} />
+            ))}
+          </div>
+          <label className="setting-label">Base</label>
+          <div className="seg">
+            {(['gray', 'slate', 'warm'] as const).map((b) => (
+              <button key={b} className={prefs.base === b ? 'on' : ''} onClick={() => set({ base: b })}>{b[0].toUpperCase() + b.slice(1)}</button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h4>Home chat</h4>
+          <label className="setting-label" htmlFor="autoopen">Folder shown on the home screen</label>
+          <select id="autoopen" className="field" value={prefs.autoOpenFolderId ?? ''} onChange={(e) => set({ autoOpenFolderId: e.target.value || null })}>
+            <option value="">main (default)</option>
+            {folders.filter((f) => !f.is_main).map((f) => ({ f, p: folderPath(f.id, folders).join(' › ') })).sort((a, b) => a.p.localeCompare(b.p)).map(({ f, p }) => (
+              <option key={f.id} value={f.id}>{p}</option>
+            ))}
+          </select>
+        </section>
+
+        <section>
+          <h4>Sync and storage</h4>
+          <p className="setting-row">Status: <b>{!status.online ? 'Offline' : status.syncing ? 'Syncing…' : 'Online'}</b>{status.pending ? ` · ${status.pending} change${status.pending === 1 ? '' : 's'} waiting` : ''}</p>
+          {status.lastSyncAt && <p className="setting-row muted">Last sync {timeLabel(status.lastSyncAt)}</p>}
+          {status.lastError && <p className="setting-row muted">{status.lastError}</p>}
+          <p className="setting-row">
+            Keep data on this device: <b>{persisted === null ? 'unknown' : persisted ? 'on' : 'not yet granted'}</b>
+          </p>
+          <div className="row-buttons left">
+            <button className="btn" onClick={() => sync.kick(0)}>Sync now</button>
+            {!persisted && <button className="btn" onClick={async () => setPersisted(await requestPersistence())}>Ask to keep data</button>}
+          </div>
+        </section>
+
+        <section>
+          <h4>Account</h4>
+          <p className="setting-row">{profile ? <>Signed in as <b>@{profile.username}</b> ({profile.display_name})</> : 'Signed in'}</p>
+          <div className="row-buttons left">
+            <button
+              className="btn danger"
+              onClick={async () => {
+                const warn = status.pending ? ` ${status.pending} change${status.pending === 1 ? ' has' : 's have'} not synced yet and will be lost.` : '';
+                if (!(await ui.confirm(`Sign out and remove your notes from this device? They stay safe on the server.${warn}`, 'Sign out'))) return;
+                await backend.signOut();
+                await endSession();
+                location.reload();
+              }}
+            >
+              Sign out
+            </button>
+          </div>
+        </section>
+        <p className="muted small center">Stage 1 build</p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tabs that arrive in later stages
+
+const SOON = {
+  calendar: ['Calendar', 5],
+  whiteboards: ['Whiteboards', 6],
+  links: ['Links', 6],
+  friends: ['Friends', 7],
+} as const;
+
+export function SoonScreen({ tab }: { tab: keyof typeof SOON }) {
+  const [name, stage] = SOON[tab];
+  return (
+    <div className="screen">
+      <header className="top"><h1>{name}</h1></header>
+      <div className="empty"><p>{name} arrives in stage {stage}.</p></div>
+    </div>
+  );
+}

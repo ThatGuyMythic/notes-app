@@ -1,0 +1,124 @@
+# Notes — chat-style personal notes app
+
+Stage 1 of 9: accounts, row-level security, nested folders, notes, central notes,
+bubbles, checklists, the home chat and composer, hold menus, side flip,
+offline-first storage with a sync queue, offline search, and basic theming.
+
+The spec lives with the owner; this repo follows its stage plan.
+
+## What's in here
+
+```
+supabase/migrations/   database schema, row-level security, naming rules (run in Supabase)
+src/shared/            the one message parser + naming rules + resolver (pure TypeScript;
+                       the texting-number service will reuse these in stage 9)
+src/lib/               local database (Dexie/IndexedDB), sync queue, search, actions
+src/services/backend.ts  the only file that talks to Supabase (swap providers here)
+src/ui/                screens and components
+tests/                 parser, naming rules, resolver, sync queue, and database tests
+tools/local-stack/     scripts the builder uses to test against a real Postgres (optional)
+```
+
+## 1. Set up Supabase (once, about 10 minutes)
+
+1. Go to https://supabase.com, sign in, and click **New project**. Pick a name,
+   a strong database password (save it in your password manager) and a region near you.
+   The **Free** plan is fine.
+2. When the project is ready, open **SQL Editor → New query**.
+   Open `supabase/migrations/20261209000001_stage1.sql` from this repo, copy all of it,
+   paste it into the editor and click **Run**. You should see "Success. No rows returned".
+3. Open **Authentication → Sign In / Providers → Email**:
+   - Leave **Email** on.
+   - "Confirm email": leave it **on** if you want people to confirm their address, or turn it
+     **off** for a friends-only app so sign-up logs straight in.
+4. Open **Authentication → URL Configuration** and set **Site URL** to your app's address
+   (step 2 below), e.g. `https://notes-abc.pages.dev`. Confirmation emails link there.
+5. Open **Project Settings → API keys** (or the **Connect** button) and copy:
+   - the **Project URL** (`https://xxxx.supabase.co`)
+   - the **anon / publishable key** (safe to put in the app; row-level security protects the data).
+   Never put the `service_role` / secret key in the app.
+
+## 2. Put it online (Cloudflare Pages, free)
+
+1. Push this repo to a GitHub repository you own (private is fine):
+   ```
+   git remote add origin https://github.com/YOU/notes-app.git
+   git push -u origin main
+   ```
+2. In Cloudflare: **Workers & Pages → Create → Pages → Connect to Git**, pick the repo.
+3. Build settings:
+   - Framework preset: **None** (or Vite)
+   - Build command: `npm run build`
+   - Build output directory: `dist`
+   - Environment variables (Production *and* Preview):
+     - `VITE_SUPABASE_URL` = your Project URL
+     - `VITE_SUPABASE_ANON_KEY` = your anon / publishable key
+     - `NODE_VERSION` = `22`
+4. Deploy. Every push to `main` redeploys automatically.
+
+## 3. Install it on your phone
+
+- **Android (Chrome):** open the site → menu ⋮ → **Install app** (or "Add to Home screen").
+- **iPhone (Safari):** open the site → Share → **Add to Home Screen**.
+Open it from the home-screen icon after installing, so it runs as an app and keeps its data.
+
+## 4. Stage 1 checklist to try on your phone
+
+1. Create an account (username = how friends will find you later).
+2. Home chat: send `#ideas` → reply "Created folder "ideas"."
+3. Send `#work` then `work *plan` on line 1 and `step one` on line 2 → note created with a bubble.
+4. Send `ideas` then a second line → it switches to the ideas folder and adds the bubble.
+5. Send `nonsense words` → "Nothing found… Nothing saved."
+6. In a folder or note, type `-` at the start of a line → a box asks for the list name;
+   add items with the new-line button (↵) and more `- item` lines. Tap items to tick them.
+7. Tap ⇄ to put the next bubble on the left. Hold a bubble → Edit, Merge into this,
+   Move to the other side, Delete. After "Merge into this", send `+more text`.
+8. Folders tab (arrow on the right edge → Folders): hold a row → rename, move, color, icon, delete.
+   `main` can't be renamed, moved or deleted.
+9. Search from the home screen: titles, bubble text and checklist items; filters for type,
+   folder and dates.
+10. Airplane mode: send a few messages, close and reopen the app — they're still there.
+    Turn the network back on — the dot at the top turns green when they're synced.
+11. Sign in on a second device: everything appears there too.
+
+## Develop
+
+```
+npm install
+cp .env.example .env.local   # fill in your Supabase URL and key
+npm run dev                  # http://localhost:5173
+npm test                     # all automated tests
+npm run build                # production build in dist/
+```
+
+### Tests
+
+- `tests/parser.test.ts` – message parsing (home chat, inline, checklists, brackets for texting).
+- `tests/naming.test.ts` – naming rules.
+- `tests/resolver.test.ts` – what each message does (lookup order 1–5, creation, merge, lists).
+- `tests/sync.test.ts` – offline queue order, server rejection undoes the change locally, pulls.
+- `tests/db/rls.test.ts` – runs the real migration in an in-process Postgres (PGlite) and checks that
+  one user can never read or write another user's rows, plus main/central protection and naming.
+- `tests/db/naming-parity.test.ts` – the app and the database agree on every naming rule.
+
+Undo and shared-folder permission tests arrive with stages 3 and 7.
+
+## How sync works (short)
+
+Every change is written to the phone's local database first and added to an ordered queue.
+The queue sends one message at a time to `apply_batch` (one database transaction, checked by
+row-level security and the naming rules). If the server refuses a message — for example two
+devices created the same folder name offline — that message is undone on the device and its
+reply says why. Server changes are pulled only when the queue is empty, so they never overwrite
+unsent work. Deletions are logged in `sync_deletions` so other devices remove the same rows.
+
+## Stage 1 notes and decisions
+
+- Note titles are unique **within a folder** (they may repeat across folders). The spec implies this
+  for the `folder title` lookup; the server enforces it.
+- Inside a folder or note, a first line like `X *Y` is treated as a command only when `X` is an
+  existing folder name; otherwise it's ordinary text (so "I love *stars" stays a message).
+- The side-flip button is "sticky": the side stays until you flip again.
+- Replies to messages are kept on the device that sent them (they are not synced).
+- `undo`, `pin`, `~versions`, dates, media, whiteboards, links, friends and sharing reply
+  "arrives in stage N" and save nothing.

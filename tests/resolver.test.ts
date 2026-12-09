@@ -1,0 +1,195 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { planMessage, type Ctx } from '../src/shared/resolver';
+import { MemDb } from './memoryLookup';
+
+let db: MemDb;
+const home: Ctx = { mode: 'home', folderId: 'main', side: 'right' };
+
+async function send(text: string, ctx: Ctx = home) {
+  const plan = await planMessage(text, ctx, db, db.env);
+  if (plan.ok) db.apply(plan.ops);
+  return plan;
+}
+const folder = (name: string) => db.folders_.find((f) => f.name === name)!;
+const note = (title: string) => db.notes_.find((n) => n.title === title)!;
+const bubbles = (noteId: string) => {
+  const v = db.versions.find((v) => v.note_id === noteId && v.is_current)!;
+  return db.entries_.filter((e) => e.version_id === v.id);
+};
+const central = (folderId: string) => db.notes_.find((n) => n.folder_id === folderId && n.is_central)!;
+
+beforeEach(() => {
+  db = MemDb.withMain();
+});
+
+describe('creating', () => {
+  it('#name makes a top-level folder with central note and v1', async () => {
+    const p = await send('#ideas');
+    expect(p.ok).toBe(true);
+    expect(p.reply).toBe('Created folder "ideas".');
+    const f = folder('ideas');
+    expect(f.parent_folder_id).toBeNull();
+    expect(central(f.id)).toBeTruthy();
+    expect(db.versions.some((v) => v.note_id === central(f.id).id)).toBe(true);
+  });
+
+  it('parent #name nests and puts content in the central note', async () => {
+    await send('#work');
+    const p = await send('work #q1\nkickoff notes');
+    expect(p.reply).toMatch(/inside "work"/);
+    expect(folder('q1').parent_folder_id).toBe(folder('work').id);
+    expect(bubbles(central(folder('q1').id).id)[0].body).toBe('kickoff notes');
+  });
+
+  it('rejects taken names and unknown parents', async () => {
+    await send('#work');
+    expect((await send('#WORK')).reply).toMatch(/already exists.*Nothing saved/);
+    expect((await send('nope #x')).reply).toMatch(/No folder named "nope"/);
+    expect((await send('#pin')).ok).toBe(false);
+  });
+
+  it('*title creates in main from home, folder *title in that folder', async () => {
+    await send('#work');
+    expect((await send('*todo')).reply).toBe('Created note "todo" in "main".');
+    expect(note('todo').folder_id).toBe('main');
+    const p = await send('work *plan\nstep one');
+    expect(p.reply).toMatch(/Created note "plan" in "work" and added your message/);
+    expect(bubbles(note('plan').id)[0].body).toBe('step one');
+  });
+
+  it('note titles cannot equal folder names; same title in one folder is rejected with a hint', async () => {
+    await send('#work');
+    expect((await send('*work')).reply).toMatch(/folder name/);
+    await send('*todo');
+    expect((await send('*Todo')).reply).toMatch(/already exists.*Send "main Todo"/);
+  });
+
+  it('*title inside a folder chat uses that folder', async () => {
+    await send('#work');
+    const ctx: Ctx = { mode: 'folder', folderId: folder('work').id, side: 'right' };
+    await send('*plan', ctx);
+    expect(note('plan').folder_id).toBe(folder('work').id);
+  });
+});
+
+describe('plain name lookup (home)', () => {
+  beforeEach(async () => {
+    await send('#work');
+    await send('#home');
+    await send('work *plan');
+    await send('home *list');
+    await send('home *plan');
+  });
+
+  it('(1) exact folder: switch and add to central', async () => {
+    const p = await send('work\nhello');
+    expect(p.navigate).toBe(true);
+    expect(p.open).toEqual({ folderId: folder('work').id, noteId: undefined });
+    expect(bubbles(central(folder('work').id).id).map((e) => e.body)).toEqual(['hello']);
+    const q = await send('work');
+    expect(q.reply).toBe('Switched to "work".');
+    expect(q.ops).toHaveLength(0);
+  });
+
+  it('(2) folder then title', async () => {
+    const p = await send('home plan\nbuy paint');
+    expect(p.reply).toBe('Added your message to "plan" in "home".');
+    const homePlan = db.notes_.find((n) => n.title === 'plan' && n.folder_id === folder('home').id)!;
+    expect(bubbles(homePlan.id)[0].body).toBe('buy paint');
+  });
+
+  it('(3) a single note title', async () => {
+    const p = await send('LIST\nmilk');
+    expect(p.ok).toBe(true);
+    expect(bubbles(note('list').id)[0].body).toBe('milk');
+  });
+
+  it('(3) a single note title with no content opens it', async () => {
+    const p = await send('list');
+    expect(p.navigate).toBe(true);
+    expect(p.open?.noteId).toBe(note('list').id);
+  });
+
+  it('(4) title in several folders: ask, save nothing', async () => {
+    const p = await send('plan\nx');
+    expect(p.ok).toBe(false);
+    expect(p.reply).toMatch(/several folders \(work, home\).*Resend as "folder plan"/);
+    expect(p.ops).toHaveLength(0);
+  });
+
+  it('(5) nothing found: save nothing', async () => {
+    const p = await send('groceries\nmilk');
+    expect(p).toMatchObject({ ok: false, ops: [] });
+    expect(p.reply).toMatch(/Nothing found for "groceries"/);
+  });
+
+  it('plain lines never create folders or notes', async () => {
+    const before = [db.folders_.length, db.notes_.length];
+    await send('brand new thing\ntext');
+    expect([db.folders_.length, db.notes_.length]).toEqual(before);
+  });
+});
+
+describe('content inside notes', () => {
+  let ctx: Ctx;
+  beforeEach(async () => {
+    await send('#work');
+    await send('work *plan');
+    ctx = { mode: 'note', folderId: folder('work').id, noteId: note('plan').id, side: 'left' };
+  });
+
+  it('one message = one bubble, on the chosen side', async () => {
+    await send('line one\nline two', ctx);
+    const b = bubbles(note('plan').id);
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ body: 'line one\nline two', side: 'left', type: 'text' });
+  });
+
+  it('a new list, then more items by sending its name again', async () => {
+    await send('Groceries\n- milk\n- eggs', ctx);
+    const p = await send('groceries\n- bread', ctx);
+    expect(p.reply).toMatch(/Added 1 item to list "Groceries"/);
+    const b = bubbles(note('plan').id);
+    expect(b).toHaveLength(1);
+    expect(db.items_.filter((i) => i.entry_id === b[0].id).map((i) => [i.text, i.position])).toEqual([
+      ['milk', 0], ['eggs', 1], ['bread', 2],
+    ]);
+  });
+
+  it('"X *Y" inside a note is text unless X is a folder', async () => {
+    await send('I love *stars', ctx);
+    expect(bubbles(note('plan').id)[0].body).toBe('I love *stars');
+    const p = await send('work *ideas', ctx);
+    expect(p.reply).toMatch(/Created note "ideas" in "work"/);
+  });
+
+  it('+text merges into the selected bubble, or the latest one', async () => {
+    await send('first', ctx);
+    await send('second', ctx);
+    const [first] = bubbles(note('plan').id);
+    await send('+ and more', ctx);
+    expect(bubbles(note('plan').id)[1].body).toBe('second\nand more');
+    await send('+ picked', { ...ctx, mergeTargetId: first.id });
+    expect(bubbles(note('plan').id)[0]).toMatchObject({ body: 'first\npicked' });
+    expect(bubbles(note('plan').id)[0].edited_at).not.toBeNull();
+  });
+
+  it('+text into a checklist adds items', async () => {
+    await send('Todo\n- a', ctx);
+    await send('+b\nc', ctx);
+    expect(db.items_.map((i) => i.text)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('folder chat content goes to the central note', async () => {
+    await send('hello', { mode: 'folder', folderId: folder('work').id, side: 'right' });
+    expect(bubbles(central(folder('work').id).id)[0].body).toBe('hello');
+  });
+});
+
+describe('later-stage commands reply clearly and save nothing', () => {
+  it.each([['undo', 3], ['pin taxes', 3], ['~plan', 4]])('%s', async (msg, stage) => {
+    const p = await send(msg as string);
+    expect(p).toMatchObject({ ok: false, ops: [] });
+    expect(p.reply).toContain(`stage ${stage}`);
+  });
+});

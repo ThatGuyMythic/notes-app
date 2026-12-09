@@ -1,0 +1,221 @@
+// Shared UI plumbing: navigation stack (wired to the phone's back button),
+// bottom sheets, confirm/prompt dialogs and folder pickers.
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Folder } from '../shared/types';
+import { FOLDER_COLORS, folderPath } from '../shared/resolver';
+
+export type Route =
+  | { name: 'home' }
+  | { name: 'folders' }
+  | { name: 'folder'; id: string }
+  | { name: 'note'; id: string }
+  | { name: 'settings' }
+  | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };
+
+export interface SheetAction {
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  hint?: string;
+  run: () => void | Promise<void>;
+}
+
+interface UiApi {
+  route: Route;
+  stack: Route[];
+  push(r: Route): void;
+  back(): void;
+  reset(r: Route): void;
+  actions(title: string, items: SheetAction[]): void;
+  confirm(message: string, okLabel?: string): Promise<boolean>;
+  prompt(title: string, initial?: string, okLabel?: string): Promise<string | null>;
+  pickFolder(title: string, folders: Folder[], opts?: { allowTop?: boolean; exclude?: Set<string>; current?: string | null }): Promise<string | null | undefined>;
+  pickColor(current: string): Promise<string | null>;
+  show(node: ReactNode): void;
+  close(): void;
+}
+
+const Ctx = createContext<UiApi | null>(null);
+export const useUi = () => {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('UiProvider missing');
+  return v;
+};
+
+export function UiProvider({ initial, children }: { initial: Route; children: ReactNode }) {
+  const [stack, setStack] = useState<Route[]>(() => {
+    const s = history.state?.stack as Route[] | undefined;
+    return s?.length ? s : [initial];
+  });
+  const [sheet, setSheet] = useState<ReactNode>(null);
+  const sheetOpen = useRef(false);
+  sheetOpen.current = sheet !== null;
+  const stackRef = useRef(stack);
+  stackRef.current = stack;
+
+  useEffect(() => {
+    if (!history.state?.stack) history.replaceState({ stack }, '');
+    const onPop = (e: PopStateEvent) => {
+      // back closes an open sheet first
+      if (sheetOpen.current) {
+        setSheet(null);
+        history.pushState({ stack: stackRef.current }, '');
+        return;
+      }
+      setStack((e.state?.stack as Route[]) ?? [initial]);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const go = useCallback((next: Route[]) => {
+    history.pushState({ stack: next }, '');
+    setStack(next);
+  }, []);
+
+  const close = useCallback(() => setSheet(null), []);
+
+  const api: UiApi = {
+    route: stack[stack.length - 1],
+    stack,
+    push: (r) => go([...stack, r]),
+    back: () => (stack.length > 1 ? history.back() : undefined),
+    reset: (r) => go([r]),
+    show: setSheet,
+    close,
+    actions: (title, items) =>
+      setSheet(
+        <Sheet title={title} onClose={close}>
+          <div className="actions">
+            {items.map((a) => (
+              <button
+                key={a.label}
+                className={`action${a.danger ? ' danger' : ''}`}
+                disabled={a.disabled}
+                onClick={async () => {
+                  close();
+                  await a.run();
+                }}
+              >
+                {a.label}
+                {a.hint && <small>{a.hint}</small>}
+              </button>
+            ))}
+          </div>
+        </Sheet>,
+      ),
+    confirm: (message, okLabel = 'Delete') =>
+      new Promise((resolve) => {
+        const done = (v: boolean) => {
+          setSheet(null);
+          resolve(v);
+        };
+        setSheet(
+          <Sheet title="Are you sure?" onClose={() => done(false)}>
+            <p className="sheet-text">{message}</p>
+            <div className="row-buttons">
+              <button className="btn" onClick={() => done(false)}>Cancel</button>
+              <button className="btn danger" onClick={() => done(true)}>{okLabel}</button>
+            </div>
+          </Sheet>,
+        );
+      }),
+    prompt: (title, initialValue = '', okLabel = 'Save') =>
+      new Promise((resolve) => {
+        const done = (v: string | null) => {
+          setSheet(null);
+          resolve(v);
+        };
+        setSheet(<PromptSheet title={title} initial={initialValue} okLabel={okLabel} onDone={done} />);
+      }),
+    pickFolder: (title, folders, opts = {}) =>
+      new Promise((resolve) => {
+        const done = (v: string | null | undefined) => {
+          setSheet(null);
+          resolve(v);
+        };
+        const list = folders
+          .filter((f) => !opts.exclude?.has(f.id))
+          .map((f) => ({ f, path: folderPath(f.id, folders).join(' › ') }))
+          .sort((a, b) => a.path.localeCompare(b.path));
+        setSheet(
+          <Sheet title={title} onClose={() => done(undefined)}>
+            <div className="actions scroll">
+              {opts.allowTop && (
+                <button className={`action${opts.current === null ? ' current' : ''}`} onClick={() => done(null)}>
+                  Top level
+                </button>
+              )}
+              {list.map(({ f, path }) => (
+                <button key={f.id} className={`action${opts.current === f.id ? ' current' : ''}`} onClick={() => done(f.id)}>
+                  <span className="dot" style={{ background: f.color }} />
+                  {path}
+                </button>
+              ))}
+            </div>
+          </Sheet>,
+        );
+      }),
+    pickColor: (current) =>
+      new Promise((resolve) => {
+        const done = (v: string | null) => {
+          setSheet(null);
+          resolve(v);
+        };
+        setSheet(
+          <Sheet title="Folder color" onClose={() => done(null)}>
+            <div className="swatches">
+              {FOLDER_COLORS.map((c) => (
+                <button key={c} className={`swatch${c === current ? ' on' : ''}`} style={{ background: c }} aria-label={c} onClick={() => done(c)} />
+              ))}
+            </div>
+          </Sheet>,
+        );
+      }),
+  };
+
+  return (
+    <Ctx.Provider value={api}>
+      {children}
+      {sheet}
+    </Ctx.Provider>
+  );
+}
+
+export function Sheet({ title, onClose, children }: { title?: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+        <div className="sheet-grip" />
+        {title && <h3 className="sheet-title">{title}</h3>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function PromptSheet({ title, initial, okLabel, onDone }: { title: string; initial: string; okLabel: string; onDone: (v: string | null) => void }) {
+  const [v, setV] = useState(initial);
+  return (
+    <Sheet title={title} onClose={() => onDone(null)}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onDone(v);
+        }}
+      >
+        <input className="field" autoFocus value={v} onChange={(e) => setV(e.target.value)} enterKeyHint="done" />
+        <div className="row-buttons">
+          <button type="button" className="btn" onClick={() => onDone(null)}>Cancel</button>
+          <button type="submit" className="btn primary">{okLabel}</button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
