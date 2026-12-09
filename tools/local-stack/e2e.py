@@ -72,7 +72,21 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Merge into this').click()
     send('+ merged line')
     # toggle a checklist item
-    page.get_by_role('button', name='Check milk').click()
+    page.get_by_role('button', name='Cross off milk').click()
+    page.locator('.bubble.checklist').dispatch_event('contextmenu')
+    page.wait_for_timeout(400)
+    page.get_by_role('button', name='Merge into this').click()
+    page.wait_for_timeout(300)
+    box.fill('')
+    box.type('-')
+    page.wait_for_timeout(300)
+    assert page.locator('.name-box').count() == 0, 'list-name box should not open while merging'
+    box.type(' bread')
+    box.press('Enter')
+    page.wait_for_timeout(500)
+    items = page.locator('.bubble.checklist .label').all_inner_texts()
+    print('list items after merge:', items)
+    assert items == ['milk', 'eggs', 'bread'], items
     page.wait_for_timeout(1500)
     page.screenshot(path='/tmp/stack/shots/05-merge-check.png')
 

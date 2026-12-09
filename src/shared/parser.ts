@@ -128,10 +128,11 @@ export function parseMessage(raw: string, mode: ParseMode): Parsed {
 
   if (line1.startsWith('+')) {
     if (mode === 'home') return { kind: 'error', message: 'Open a note first, then use + to merge into a bubble.' };
-    const c = contentOf([line1.slice(1).replace(/^\s/, ''), ...rest]);
-    if (isParsed(c)) return c;
-    if (!c.text && !c.list) return { kind: 'error', message: 'Type something after + to merge.' };
-    return { kind: 'merge', content: c };
+    // merged text is taken as typed: "- item" lines need no list name here,
+    // the target bubble decides (a list gets items, a text bubble gets lines)
+    const text = [line1.slice(1).replace(/^\s/, ''), ...rest].join('\n').replace(/^\s*\n|\s+$/g, '');
+    if (!text.trim()) return { kind: 'error', message: 'Type something after + to merge.' };
+    return { kind: 'merge', content: { text, list: null } };
   }
 
   const cmd = splitCommand(line1);

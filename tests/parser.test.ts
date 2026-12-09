@@ -92,5 +92,7 @@ describe('parser: inside a folder or note', () => {
   it('+text merges', () => {
     expect(inline('+ and one more thing')).toEqual({ kind: 'merge', content: { text: 'and one more thing', list: null } });
     expect(inline('+')).toMatchObject({ kind: 'error' });
+    // "- item" lines need no list name when merging
+    expect(inline('+- eggs\n- milk')).toEqual({ kind: 'merge', content: { text: '- eggs\n- milk', list: null } });
   });
 });

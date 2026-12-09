@@ -180,6 +180,17 @@ describe('content inside notes', () => {
     expect(db.items_.map((i) => i.text)).toEqual(['a', 'b', 'c']);
   });
 
+  it('+ "- item" lines with no list name go into the picked list', async () => {
+    await send('Groceries\n- milk', ctx);
+    await send('a text bubble after it', ctx);
+    const list = bubbles(note('plan').id).find((e) => e.type === 'checklist')!;
+    const p = await send('+- eggs\n- bread', { ...ctx, mergeTargetId: list.id });
+    expect(p.reply).toMatch(/Merged 2 items into list "Groceries"/);
+    await send('+groceries\n- jam', { ...ctx, mergeTargetId: list.id }); // repeated name is skipped
+    expect(db.items_.map((i) => i.text)).toEqual(['milk', 'eggs', 'bread', 'jam']);
+    expect(bubbles(note('plan').id)).toHaveLength(2);
+  });
+
   it('folder chat content goes to the central note', async () => {
     await send('hello', { mode: 'folder', folderId: folder('work').id, side: 'right' });
     expect(bubbles(central(folder('work').id).id)[0].body).toBe('hello');

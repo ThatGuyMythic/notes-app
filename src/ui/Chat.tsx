@@ -67,6 +67,8 @@ export function Chat(p: ChatProps) {
 
   async function onSend(text: string) {
     stick.current = true;
+    // a bubble picked with "Merge into this" takes the next message, + or not
+    if (mergeId && !text.trim().startsWith('+')) text = `+${text.replace(/^\s+/, '')}`;
     const plan = await sendMessage(
       text,
       { mode: p.mode, folderId: p.folderId, noteId: p.mode === 'note' ? p.noteId : null, side, mergeTargetId: mergeId },
@@ -145,6 +147,7 @@ export function Chat(p: ChatProps) {
         folderId={p.folderId}
         side={side}
         onFlip={() => setSide((s) => (s === 'right' ? 'left' : 'right'))}
+        merging={!!mergeEntry}
         mergeLabel={mergeEntry ? (mergeEntry.type === 'checklist' ? `list “${mergeEntry.body}”` : `“${mergeEntry.body.slice(0, 20)}${mergeEntry.body.length > 20 ? '…' : ''}”`) : null}
         onClearMerge={() => setMergeId(null)}
         onSend={onSend}
@@ -200,23 +203,24 @@ function Bubble({ entry, items, selected, editing, onHold, onToggle, onDoneEditi
         ) : entry.type === 'checklist' ? (
           <>
             <div className="list-name">{entry.body}</div>
-            <ul className="items">
-              {items.map((i) => (
+            <ol className="items">
+              {items.map((i, n) => (
                 <li key={i.id}>
                   <button
-                    className={`check${i.done ? ' done' : ''}`}
+                    className={`item${i.done ? ' done' : ''}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggle(i.id);
                     }}
-                    aria-label={`${i.done ? 'Uncheck' : 'Check'} ${i.text}`}
+                    aria-label={`${i.done ? 'Uncross' : 'Cross off'} ${i.text}`}
+                    aria-pressed={i.done}
                   >
-                    <span className="box" />
+                    <span className="num">{n + 1}.</span>
                     <span className="label">{i.text}</span>
                   </button>
                 </li>
               ))}
-            </ul>
+            </ol>
           </>
         ) : (
           <div className="text">{entry.body}</div>

@@ -16,6 +16,8 @@ export interface ComposerProps {
   folderId: string;
   side: Side;
   onFlip(): void;
+  /** A bubble is picked to merge into: no list-name box. */
+  merging?: boolean;
   mergeLabel?: string | null;
   onClearMerge?(): void;
   onSend(text: string): Promise<void>;
@@ -76,7 +78,8 @@ export function Composer(p: ComposerProps) {
       if (lines[li] === '-') {
         const contentStart = p.mode === 'home' ? 1 : 0;
         const otherDash = lines.some((l, i) => i !== li && i >= contentStart && DASH.test(l));
-        if (li >= contentStart && !otherDash) {
+        const mergingNow = p.merging || lines[0].trim().startsWith('+');
+        if (li >= contentStart && !otherDash && !mergingNow) {
           const prevLine = li - 1 >= contentStart ? lines[li - 1] : undefined;
           const usePrev = prevLine !== undefined && prevLine.trim() !== '' && !DASH.test(prevLine);
           setBox({ kind: 'list', name: usePrev ? prevLine!.trim() : '', line: li, replaceLine: usePrev });
@@ -209,7 +212,7 @@ export function Composer(p: ComposerProps) {
         <span>{label}</span>
         {p.mergeLabel && (
           <span className="merge-chip">
-            Merging into: {p.mergeLabel}
+            Next message goes into {p.mergeLabel}
             <button aria-label="Stop merging" onClick={p.onClearMerge}>×</button>
           </span>
         )}

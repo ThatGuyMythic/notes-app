@@ -352,7 +352,12 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
           landedNoteId: note.id,
         };
       }
-      const newItems = c.list ? c.list.items : (c.text ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const newItems = (c.list ? c.list.items : (c.text ?? '').split('\n'))
+        .map((s) => s.replace(/^\s*-\s?/, '').trim())
+        .filter(Boolean)
+        // a repeated list name on the first line is not an item
+        .filter((s, i) => !(i === 0 && eq(target.body, s)));
+      if (newItems.length === 0) return fail('Nothing to add to the list. Nothing saved.');
       const items = await lookup.items(target.id);
       let pos = items.reduce((m, i) => Math.max(m, i.position), -1);
       return {
