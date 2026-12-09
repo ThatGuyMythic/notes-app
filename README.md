@@ -68,9 +68,9 @@ Open it from the home-screen icon after installing, so it runs as an app and kee
 2. Home chat: send `#ideas` → reply "Created folder "ideas"."
 3. Send `#work` then `work *plan` on line 1 and `step one` on line 2 → note created with a bubble.
 4. Send `ideas` then a second line → it switches to the ideas folder and adds the bubble.
-5. Send `nonsense words` → "Nothing found… Nothing saved."
+5. Send `remember the milk` → not a folder or note name, so it goes into **main** and main opens.
 6. In a folder or note, type `-` at the start of a line → a box asks for the list name;
-   add items with the new-line button (↵) and more `- item` lines. Tap items to tick them.
+   add items with the new-line button (↵) and more `- item` lines. Tap an item to cross it off.
 7. Tap ⇄ to put the next bubble on the left. Hold a bubble → Edit, Merge into this,
    Move to the other side, Delete. After "Merge into this", send `+more text`.
 8. Menu: the ⌄ button at the top right drops the tab list down the right side.

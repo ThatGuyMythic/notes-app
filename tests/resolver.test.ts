@@ -117,10 +117,23 @@ describe('plain name lookup (home)', () => {
     expect(p.ops).toHaveLength(0);
   });
 
-  it('(5) nothing found: save nothing', async () => {
-    const p = await send('groceries\nmilk');
-    expect(p).toMatchObject({ ok: false, ops: [] });
-    expect(p.reply).toMatch(/Nothing found for "groceries"/);
+  it('(5) not a name: the whole message goes into main and main opens', async () => {
+    const p = await send('remember to call mom\nafter work');
+    expect(p).toMatchObject({ ok: true, navigate: true, open: { folderId: 'main' } });
+    expect(p.reply).toBe('Added your message to "main" (central).');
+    expect(bubbles('main-c').map((e) => e.body)).toEqual(['remember to call mom\nafter work']);
+  });
+
+  it('(5) a list typed at home lands in main, line 1 is its name', async () => {
+    await send('Weekend\n- hike\n- laundry');
+    const list = bubbles('main-c')[0];
+    expect(list).toMatchObject({ type: 'checklist', body: 'Weekend' });
+  });
+
+  it('a matched name with a broken list is rejected, not sent to main', async () => {
+    const p = await send('work\n- no name');
+    expect(p.ok).toBe(false);
+    expect(bubbles('main-c')).toHaveLength(0);
   });
 
   it('plain lines never create folders or notes', async () => {

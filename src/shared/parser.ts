@@ -27,7 +27,16 @@ export type Parsed =
   | { kind: 'createNote'; folder: string | null; title: string; content: Content }
   | { kind: 'newVersion'; folder: string | null; title: string; content: Content }
   /** Home: a plain name to look up (folder, "folder title", or note title). */
-  | { kind: 'target'; name: string; content: Content }
+  | {
+      kind: 'target';
+      name: string;
+      /** Lines after line 1 (used when line 1 matches a folder or note). */
+      content: Content;
+      /** Error in those lines, if any. */
+      error?: string;
+      /** The whole message as content (used when line 1 matches nothing: it goes to main). */
+      whole: Content | { error: string };
+    }
   /**
    * Inline: content for the open note. If line 1 looked like "X *Y" / "X #Y" / "X ~Y",
    * `ifFolder` holds that reading; the resolver uses it only when X is an existing folder.
@@ -138,14 +147,21 @@ export function parseMessage(raw: string, mode: ParseMode): Parsed {
   const cmd = splitCommand(line1);
 
   if (mode === 'home') {
-    const c = contentOf(rest);
-    if (isParsed(c)) return c;
     if (cmd) {
+      const c = contentOf(rest);
+      if (isParsed(c)) return c;
       if (!cmd.name) return { kind: 'error', message: `Type a ${LABEL[cmd.command]}.` };
       if (cmd.before === '') return { kind: 'error', message: 'Type a folder name before the symbol.' };
       return build(cmd.command, cmd.before, cmd.name, c);
     }
-    return { kind: 'target', name: unwrap(line1), content: c };
+    const c = parseContent(rest);
+    return {
+      kind: 'target',
+      name: unwrap(line1),
+      content: 'error' in c ? { text: null, list: null } : c,
+      error: 'error' in c ? c.error : undefined,
+      whole: parseContent(lines),
+    };
   }
 
   // inline

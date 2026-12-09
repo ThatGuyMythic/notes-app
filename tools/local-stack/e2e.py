@@ -38,7 +38,11 @@ with sync_playwright() as p:
     send('#ideas')
     send('#work\nkickoff on monday')
     send('work *plan\nstep one: outline')
-    send('groceries\nmilk')           # nothing found
+    send('groceries\nmilk')           # not a name -> goes to main, main opens
+    page.wait_for_timeout(300)
+    assert page.locator('.top h1').inner_text() == 'main'
+    page.get_by_role('button', name='Back').click()
+    page.wait_for_timeout(300)
     send('ideas\nbuild a notes app')  # switches to ideas
     page.wait_for_timeout(400)
     page.screenshot(path='/tmp/stack/shots/02-after-switch.png')

@@ -36,16 +36,19 @@ describe('parser: home chat / texting number', () => {
   });
 
   it('plain line 1 is a target, the rest is content', () => {
-    expect(home('ideas\nhello')).toEqual({ kind: 'target', name: 'ideas', content: { text: 'hello', list: null } });
-    expect(home('ideas')).toEqual({ kind: 'target', name: 'ideas', content: none });
+    expect(home('ideas\nhello')).toMatchObject({ kind: 'target', name: 'ideas', content: { text: 'hello', list: null } });
+    expect(home('ideas')).toMatchObject({ kind: 'target', name: 'ideas', content: none });
+    // the whole message is kept for when line 1 matches nothing
+    expect(home('ideas\nhello')).toMatchObject({ whole: { text: 'ideas\nhello', list: null } });
   });
 
   it('checklists need a list name', () => {
-    expect(home('groceries\nweekly\n- milk\n-eggs\n- ')).toEqual({
+    expect(home('groceries\nweekly\n- milk\n-eggs\n- ')).toMatchObject({
       kind: 'target', name: 'groceries', content: { text: null, list: { name: 'weekly', items: ['milk', 'eggs'] } },
     });
-    expect(home('groceries\n- milk')).toMatchObject({ kind: 'error' });
-    expect(home('groceries\nhello\nweekly\n- milk')).toMatchObject({ kind: 'error' });
+    // as a whole message, line 1 is the list name
+    expect(home('groceries\n- milk')).toMatchObject({ kind: 'target', error: expect.any(String), whole: { list: { name: 'groceries', items: ['milk'] } } });
+    expect(home('groceries\nhello\nweekly\n- milk')).toMatchObject({ error: expect.any(String), whole: { error: expect.any(String) } });
   });
 
   it('undo, pin, unpin', () => {

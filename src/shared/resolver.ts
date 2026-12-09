@@ -274,10 +274,12 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
 
     case 'target': {
       const { name, content } = parsed;
+      const contentError = parsed.error;
       // (1) exact folder: switch to it, add any lines to its central note
       const folder = findFolder(name);
       if (folder) {
         const c = central(folder.id);
+        if (contentError) return fail(`${contentError} Nothing saved.`);
         if (!hasContent(content) || !c) {
           return { ok: true, ops: [], reply: `Switched to "${folder.name}".`, open: { folderId: folder.id }, navigate: true };
         }
@@ -300,10 +302,16 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
         const where = matches.map((n) => folders.find((f) => f.id === n.folder_id)?.name ?? '?').join(', ');
         return fail(`"${name}" is a note in several folders (${where}). Resend as "folder ${name}". Nothing saved.`);
       }
-      // (5)
-      return fail(`Nothing found for "${name}". Nothing saved. Start with # for a new folder or * for a new note.`);
+      // (5) not a folder or note name: the whole message goes into main's chat
+      const main = folders.find((f) => f.is_main);
+      const mainCentral = main && central(main.id);
+      if (!main || !mainCentral) return fail('Your main folder hasn’t synced to this device yet. Nothing saved.');
+      if ('error' in parsed.whole) return fail(`${parsed.whole.error} Nothing saved.`);
+      const plan = await addToNote(env, lookup, mainCentral, parsed.whole, ctx.side, folders);
+      return { ...plan, open: { folderId: main.id }, navigate: plan.ok };
 
       async function noteTarget(note: Note): Promise<Plan> {
+        if (contentError) return fail(`${contentError} Nothing saved.`);
         if (!hasContent(content)) {
           return {
             ok: true, ops: [], reply: `Opened ${noteLabel(note, folders)}.`,
