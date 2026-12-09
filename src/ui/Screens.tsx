@@ -229,10 +229,10 @@ export function HomeScreen() {
       ) : (
         <Chat
           mode="home"
-          folderId={main.id}
+          folderId={(home ?? main).id}
           noteId={central?.id ?? null}
           thread="home"
-          label={home && home.id !== main.id ? `Home · showing ${home.name}` : 'Home · goes to main unless line 1 names a folder or note'}
+          label={`Home · goes to ${(home ?? main).name} unless line 1 names a folder or note`}
           folders={folders}
           empty={<HomeHelp />}
         />
@@ -258,7 +258,7 @@ function HomeHelp() {
       <p><code>#ideas</code> new folder · <code>work #q1</code> folder inside work</p>
       <p><code>*shopping</code> new note in main · <code>work *plan</code> note in work</p>
       <p><code>ideas</code> + more lines adds to that folder · <code>work plan</code> adds to a note</p>
-      <p>Anything else goes into <b>main</b>.</p>
+      <p>Anything else goes into your home folder (main unless changed in Settings).</p>
       <p>Lines starting with <code>-</code> make a checklist (it asks for a list name).</p>
     </div>
   );

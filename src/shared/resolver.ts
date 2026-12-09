@@ -24,7 +24,7 @@ export interface Env {
 export interface Ctx {
   /** home = home chat / texting number; folder = a folder's chat (central note); note = an open note */
   mode: 'home' | 'folder' | 'note';
-  /** The current folder (main at home). */
+  /** The current folder (at home: the home folder, main unless changed in Settings). */
   folderId: string;
   /** The open note (note mode only). */
   noteId?: string | null;
@@ -302,13 +302,14 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
         const where = matches.map((n) => folders.find((f) => f.id === n.folder_id)?.name ?? '?').join(', ');
         return fail(`"${name}" is a note in several folders (${where}). Resend as "folder ${name}". Nothing saved.`);
       }
-      // (5) not a folder or note name: the whole message goes into main's chat
-      const main = folders.find((f) => f.is_main);
-      const mainCentral = main && central(main.id);
-      if (!main || !mainCentral) return fail('Your main folder hasn’t synced to this device yet. Nothing saved.');
+      // (5) not a folder or note name: the whole message goes into the home
+      // folder's chat (main unless another folder is set as home) and opens it
+      const home = folders.find((f) => f.id === ctx.folderId) ?? folders.find((f) => f.is_main);
+      const homeCentral = home && central(home.id);
+      if (!home || !homeCentral) return fail('Your home folder hasn’t synced to this device yet. Nothing saved.');
       if ('error' in parsed.whole) return fail(`${parsed.whole.error} Nothing saved.`);
-      const plan = await addToNote(env, lookup, mainCentral, parsed.whole, ctx.side, folders);
-      return { ...plan, open: { folderId: main.id }, navigate: plan.ok };
+      const plan = await addToNote(env, lookup, homeCentral, parsed.whole, ctx.side, folders);
+      return { ...plan, open: { folderId: home.id }, navigate: plan.ok };
 
       async function noteTarget(note: Note): Promise<Plan> {
         if (contentError) return fail(`${contentError} Nothing saved.`);

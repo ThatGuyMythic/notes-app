@@ -53,13 +53,12 @@ export function Composer(p: ComposerProps) {
   };
 
   const folderName = (id: string) => p.folders.find((f) => f.id === id)?.name ?? '';
-  const mainId = p.folders.find((f) => f.is_main)?.id;
 
   function openFolderBox() {
     setBox({ kind: 'folder', name: '', parentId: p.mode === 'home' ? null : p.folderId });
   }
   function openNoteBox() {
-    setBox({ kind: 'note', name: '', folderId: p.mode === 'home' ? (mainId ?? p.folderId) : p.folderId });
+    setBox({ kind: 'note', name: '', folderId: p.folderId });
   }
 
   function onChange(value: string) {
@@ -108,7 +107,7 @@ export function Composer(p: ComposerProps) {
     if (box.kind === 'folder') {
       line1 = box.parentId ? `${folderName(box.parentId)} #${name}` : `#${name}`;
     } else {
-      const here = p.mode === 'home' ? mainId : p.folderId;
+      const here = p.folderId;
       line1 = box.folderId === here ? `*${name}` : `${folderName(box.folderId)} *${name}`;
     }
     const v = `${line1}\n${text}`;

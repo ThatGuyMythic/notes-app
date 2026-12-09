@@ -124,6 +124,13 @@ describe('plain name lookup (home)', () => {
     expect(bubbles('main-c').map((e) => e.body)).toEqual(['remember to call mom\nafter work']);
   });
 
+  it('(5) with another folder set as home, it goes there instead', async () => {
+    const p = await send('hello there', { ...home, folderId: folder('work').id });
+    expect(p.open).toEqual({ folderId: folder('work').id });
+    expect(bubbles(central(folder('work').id).id).map((e) => e.body)).toEqual(['hello there']);
+    expect(bubbles('main-c')).toHaveLength(0);
+  });
+
   it('(5) a list typed at home lands in main, line 1 is its name', async () => {
     await send('Weekend\n- hike\n- laundry');
     const list = bubbles('main-c')[0];
