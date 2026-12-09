@@ -75,14 +75,14 @@ export function Chat(p: ChatProps) {
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
     if (plan.navigate && plan.open) {
       if (plan.open.noteId) ui.push({ name: 'note', id: plan.open.noteId });
-      else ui.push({ name: 'folder', id: plan.open.folderId });
+      else ui.push({ name: 'folder', id: plan.open.folderId, mode: 'chat' });
     }
   }
 
   function openReply(r: Reply) {
     if (!r.open) return;
     if (r.open.noteId) ui.push({ name: 'note', id: r.open.noteId });
-    else ui.push({ name: 'folder', id: r.open.folderId });
+    else ui.push({ name: 'folder', id: r.open.folderId, mode: 'chat' });
   }
 
   async function report(err: string | null) {

@@ -7,7 +7,7 @@ import { FOLDER_COLORS, folderPath } from '../shared/resolver';
 export type Route =
   | { name: 'home' }
   | { name: 'folders' }
-  | { name: 'folder'; id: string }
+  | { name: 'folder'; id: string; mode?: 'notes' | 'chat' }
   | { name: 'note'; id: string }
   | { name: 'settings' }
   | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };

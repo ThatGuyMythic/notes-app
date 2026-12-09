@@ -4,7 +4,13 @@ import { registerSW } from 'virtual:pwa-register';
 import { App } from './ui/App';
 import './styles.css';
 
-registerSW({ immediate: true });
+// A new version shows a "Refresh" banner (see Shell) instead of reloading the app mid-use.
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    window.dispatchEvent(new CustomEvent('app-update-ready', { detail: () => updateSW(true) }));
+  },
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -40,6 +40,12 @@ export function Shell() {
   useTheme();
   const ui = useUi();
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [update, setUpdate] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setUpdate(() => (e as CustomEvent<() => void>).detail);
+    window.addEventListener('app-update-ready', on);
+    return () => window.removeEventListener('app-update-ready', on);
+  }, []);
 
   useEffect(
     () =>
@@ -57,11 +63,18 @@ export function Shell() {
     <div className="app">
       {r.name === 'home' && <HomeScreen />}
       {r.name === 'folders' && <FoldersTab />}
-      {r.name === 'folder' && <FolderScreen key={r.id} id={r.id} />}
+      {r.name === 'folder' && <FolderScreen key={r.id} id={r.id} mode={r.mode} />}
       {r.name === 'note' && <NoteScreen key={r.id} id={r.id} />}
       {r.name === 'settings' && <SettingsScreen />}
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
 
+      {update && (
+        <div className="update-bar" role="status">
+          <span>A new version is ready.</span>
+          <button className="btn primary" onClick={update}>Refresh</button>
+          <button className="icon-btn small" aria-label="Later" onClick={() => setUpdate(null)}>×</button>
+        </div>
+      )}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}
       </div>

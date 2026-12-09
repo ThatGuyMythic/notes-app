@@ -98,6 +98,20 @@ export class SyncEngine {
       this.set({ online: false, pending: await this.d.outbox.count() });
       return;
     }
+    // Only one window syncs at a time (the installed app and a browser tab
+    // share one local database); the other just sees the results.
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    if (locks?.request) {
+      await locks.request('notes-sync', { ifAvailable: true }, async (lock) => {
+        if (lock) await this.syncNow();
+        else this.set({ pending: await this.d.outbox.count() });
+      });
+    } else {
+      await this.syncNow();
+    }
+  }
+
+  private async syncNow() {
     this.set({ syncing: true });
     try {
       const drained = await this.push();
@@ -151,24 +165,9 @@ export class SyncEngine {
   /** Copies server changes into the local database. */
   async pull() {
     const d = this.d;
-    for (const t of PULL_TABLES) {
-      const cursorKey = `cursor:${t}`;
-      const cursor = await getMeta<string>(cursorKey);
-      const since = cursor ? new Date(Date.parse(cursor) - OVERLAP_MS).toISOString() : null;
-      let max = cursor ?? null;
-      for (let offset = 0; ; offset += PAGE) {
-        const rows = await this.backend.pull(t, since, offset, PAGE);
-        if (rows.length === 0) break;
-        const ok = await this.writePulled(t, rows);
-        if (!ok) return; // local changes appeared mid-pull; next run picks up from the old cursor
-        for (const r of rows) {
-          const at = new Date(Date.parse(String(r.updated_at))).toISOString();
-          if (!max || at > max) max = at;
-        }
-        if (rows.length < PAGE) break;
-      }
-      if (max) await setMeta(cursorKey, max);
-    }
+    // all tables at once: one round trip instead of eight in a row
+    const results = await Promise.all(PULL_TABLES.map((t) => this.pullTable(t)));
+    if (results.includes(false)) return; // local changes appeared mid-pull; next run retries
     let after = (await getMeta<number>('cursor:deletions')) ?? 0;
     for (;;) {
       const dels = await this.backend.pullDeletions(Math.max(0, after - 200), PAGE);
@@ -185,6 +184,27 @@ export class SyncEngine {
       await setMeta('cursor:deletions', after);
       if (dels.length < PAGE) break;
     }
+  }
+
+  /** Pulls one table. Returns false if local changes appeared while pulling. */
+  private async pullTable(t: SyncedTable): Promise<boolean> {
+    const cursorKey = `cursor:${t}`;
+    const cursor = await getMeta<string>(cursorKey);
+    const since = cursor ? new Date(Date.parse(cursor) - OVERLAP_MS).toISOString() : null;
+    let max = cursor ?? null;
+    for (let offset = 0; ; offset += PAGE) {
+      const rows = await this.backend.pull(t, since, offset, PAGE);
+      if (rows.length === 0) break;
+      const ok = await this.writePulled(t, rows);
+      if (!ok) return false;
+      for (const r of rows) {
+        const at = new Date(Date.parse(String(r.updated_at))).toISOString();
+        if (!max || at > max) max = at;
+      }
+      if (rows.length < PAGE) break;
+    }
+    if (max) await setMeta(cursorKey, max);
+    return true;
   }
 
   private async writePulled(t: SyncedTable, rows: Record<string, unknown>[]) {

@@ -280,7 +280,7 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
     };
   }, [term, filters, version]);
 
-  const open = (n: Note) => (n.is_central ? ui.push({ name: 'folder', id: n.folder_id }) : ui.push({ name: 'note', id: n.id }));
+  const open = (n: Note) => (n.is_central ? ui.push({ name: 'folder', id: n.folder_id, mode: 'chat' }) : ui.push({ name: 'note', id: n.id }));
 
   return (
     <div className="search-panel">
@@ -379,7 +379,7 @@ const readMode = (): FolderMode => {
   }
 };
 
-export function FolderScreen({ id }: { id: string }) {
+export function FolderScreen({ id, mode: startMode }: { id: string; mode?: FolderMode }) {
   const ui = useUi();
   const folders = useMyFolders() ?? [];
   const folder = folders.find((f) => f.id === id);
@@ -387,7 +387,7 @@ export function FolderScreen({ id }: { id: string }) {
   const noteMenu = useNoteMenu();
   const notes = useLiveQuery(() => db.notes.where('folder_id').equals(id).toArray(), [id]) ?? [];
   const activity = useNoteActivity(id);
-  const [mode, setModeState] = useState<FolderMode>(readMode);
+  const [mode, setModeState] = useState<FolderMode>(() => startMode ?? readMode());
   const setMode = (m: FolderMode) => {
     setModeState(m);
     try {

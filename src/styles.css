@@ -282,3 +282,8 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .sticky-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 10px 12px 8px; flex: none; border-bottom: 1px solid var(--line); }
 .sticky.small { aspect-ratio: auto; height: 48px; padding: 5px; }
 .sticky.small .sticky-title { font-size: 11px; -webkit-line-clamp: 2; margin-top: 3px; }
+
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 150px); z-index: 40; max-width: 480px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; background: var(--text); color: var(--bg); border-radius: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); font-size: 14px; animation: item-in-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.update-bar span { flex: 1; }
+.update-bar .btn { padding: 7px 12px; }
+.update-bar .icon-btn { color: var(--bg); font-size: 18px; }
