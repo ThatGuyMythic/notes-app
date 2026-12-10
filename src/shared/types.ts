@@ -173,6 +173,10 @@ export interface NoteDate {
   start_time: string | null; // HH:MM
   end_time: string | null;
   repeats_yearly: boolean;
+  /** Repeat other than yearly (see src/shared/dates.ts). */
+  repeat?: 'daily' | 'weekdays' | 'weekends' | 'weekly' | 'monthly' | null;
+  /** Last day a repeat can happen on; null = forever. */
+  repeat_until?: string | null;
   reminder: boolean;
   reminder_offset: number | null;
   created_at: string;

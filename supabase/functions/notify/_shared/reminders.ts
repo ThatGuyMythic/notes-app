@@ -38,6 +38,8 @@ export interface Candidate {
   start_time: string | null;
   end_time: string | null;
   repeats_yearly: boolean;
+  repeat?: DateValue['repeat'];
+  repeat_until?: string | null;
   reminder_offset: number | null;
   created_at: string;
   note_id: string;
@@ -73,6 +75,8 @@ export function dueReminders(candidates: Candidate[], now: number): NewNotificat
       start_time: hhmm(c.start_time),
       end_time: hhmm(c.end_time),
       repeats_yearly: c.repeats_yearly,
+      repeat: c.repeat ?? null,
+      repeat_until: c.repeat_until ?? null,
       reminder: true,
       reminder_offset: c.reminder_offset,
     };
@@ -83,7 +87,7 @@ export function dueReminders(candidates: Candidate[], now: number): NewNotificat
       if (!next || next.at > now) continue;
       const title = c.is_central ? c.folder_name : c.note_title ?? c.folder_name;
       const text = c.entry_body ? plainText(c.entry_body, false).trim() : '';
-      const when = describeDate({ ...v, start_date: next.occurrence, end_date: null, reminder: false, repeats_yearly: false }, todayIn(p.timezone, now));
+      const when = describeDate({ ...v, start_date: next.occurrence, end_date: null, reminder: false, repeats_yearly: false, repeat: null, repeat_until: null }, todayIn(p.timezone, now));
       out.push({
         user_id: r.user_id,
         kind: 'reminder',

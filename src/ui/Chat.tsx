@@ -331,7 +331,7 @@ function BubbleView({ entry, author, items, media: mediaRows, dates, selected, e
   // links show as "#work" while editing and go back to links on save
   const editable = toEditable(entry.body);
   // a date already shown inside the text (a date link) doesn't get a second chip
-  const chipDates = dates.filter((d) => !entry.body.includes(`⟦d:${d.start_date}|`) || d.reminder || d.repeats_yearly || d.end_date);
+  const chipDates = dates.filter((d) => !entry.body.includes(`⟦d:${d.start_date}|`) || d.reminder || d.repeats_yearly || d.repeat || d.end_date);
   const initial = entry.type === 'checklist' ? [entry.body, ...items.map((i) => `- ${i.text}`)].join('\n') : editable.text;
   const [draft, setDraft] = useState(initial);
   useEffect(() => {

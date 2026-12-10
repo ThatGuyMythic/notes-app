@@ -476,6 +476,8 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .date-pickers, .date-flags { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--muted); align-items: center; }
 .date-pickers input { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); margin-left: 4px; }
 .date-flags label { display: inline-flex; gap: 5px; align-items: center; color: var(--text); }
+.field-sm { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; min-height: 32px; }
+.field-sm.num { width: 64px; }
 
 /* calendar */
 .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 2px; flex: none; }

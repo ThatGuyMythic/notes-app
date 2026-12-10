@@ -22,7 +22,7 @@ type Box =
   /** "*" typed inside a sentence: link to a note (made if new) */
   | { kind: 'nlink'; name: string; folder: string; at: number }
   /** "@": a date line (at the start of a line) or a date link (inside a sentence) */
-  | { kind: 'date'; text: string; at: number; line: boolean; yearly: boolean; remind: boolean };
+  | { kind: 'date'; text: string; at: number; line: boolean; repeat: string; ends: 'never' | 'times' | 'until'; endN: string; endDate: string; remind: boolean };
 
 export interface ComposerProps {
   mode: 'home' | 'folder' | 'note';
@@ -153,7 +153,7 @@ export function Composer(p: ComposerProps) {
       // at home, line 1 is a name or command ("work #ideas"), so no link boxes there
       const commandLine = p.mode === 'home' && onLine1;
       if (ch === '@' && (lineStart || afterSpace) && !(commandLine && !lineStart)) {
-        setBox({ kind: 'date', text: '', at: caret - 1, line: lineStart, yearly: false, remind: false });
+        setBox({ kind: 'date', text: '', at: caret - 1, line: lineStart, repeat: '', ends: 'never', endN: '5', endDate: '', remind: false });
       } else if (ch === '#' && afterSpace && !commandLine) {
         setBox({ kind: 'flink', name: '', at: caret - 1 });
       } else if (ch === '*' && afterSpace && !commandLine) {
@@ -483,7 +483,19 @@ function shortDate(v: DateValue) {
 }
 
 type DateBox = Extract<Box, { kind: 'date' }>;
-const dateText = (b: DateBox) => [b.text.trim(), b.yearly ? 'yearly' : '', b.remind ? 'remind' : ''].filter(Boolean).join(' ');
+const dateText = (b: DateBox) => {
+  let ends = '';
+  if (b.repeat && b.ends === 'times' && /^\d{1,3}$/.test(b.endN.trim())) ends = `${b.endN.trim()} times`;
+  if (b.repeat && b.ends === 'until' && b.endDate) {
+    const { y, m, d } = parseYmd(b.endDate);
+    ends = `until ${m}/${d}/${y}`;
+  }
+  return [b.text.trim(), b.repeat, ends, b.remind ? 'remind' : ''].filter(Boolean).join(' ');
+};
+const REPEAT_OPTIONS: [string, string][] = [
+  ['', "Doesn't repeat"], ['daily', 'Every day'], ['weekdays', 'Weekdays (Mon–Fri)'], ['weekends', 'Weekends'],
+  ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year'],
+];
 
 /** The small box for "#", "*" (inside a sentence) and "@". */
 function LinkBox({
@@ -543,8 +555,35 @@ function LinkBox({
         </div>
         {box.line && (
           <div className="date-flags">
-            <label><input type="checkbox" checked={box.yearly} onChange={(e) => onChange({ ...box, yearly: e.target.checked })} /> Every year</label>
+            <label>
+              Repeat
+              <select className="field-sm" value={box.repeat} onChange={(e) => onChange({ ...box, repeat: e.target.value })}>
+                {REPEAT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
             <label><input type="checkbox" checked={box.remind} onChange={(e) => onChange({ ...box, remind: e.target.checked })} /> Remind me</label>
+          </div>
+        )}
+        {box.line && box.repeat && (
+          <div className="date-flags">
+            <label>
+              Ends
+              <select className="field-sm" value={box.ends} onChange={(e) => onChange({ ...box, ends: e.target.value as DateBox['ends'] })}>
+                <option value="never">Never</option>
+                <option value="times">After a number of times</option>
+                <option value="until">On a day</option>
+              </select>
+            </label>
+            {box.ends === 'times' && (
+              <label>
+                <input className="field-sm num" type="number" inputMode="numeric" min={1} max={999} value={box.endN} onChange={(e) => onChange({ ...box, endN: e.target.value })} /> times
+              </label>
+            )}
+            {box.ends === 'until' && (
+              <label>
+                Last day <input className="field-sm" type="date" value={box.endDate} onChange={(e) => onChange({ ...box, endDate: e.target.value })} />
+              </label>
+            )}
           </div>
         )}
       </>

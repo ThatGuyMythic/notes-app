@@ -70,6 +70,36 @@ export function useTypingFocus() {
 export const HOLD_MS = 300;
 
 
+/**
+ * After a hold opens a menu, the finger is still down. Letting go would count as
+ * a tap on whatever is now under it (the dimmed background, or a menu button),
+ * closing the menu or choosing something. Swallow that one release.
+ */
+let swallowArmed = 0;
+let swallowClicksUntil = 0;
+function armReleaseGuard() {
+  swallowArmed = Date.now();
+}
+if (typeof document !== 'undefined') {
+  const onUp = () => {
+    if (swallowArmed && Date.now() - swallowArmed < 10000) swallowClicksUntil = Date.now() + 450;
+    swallowArmed = 0;
+  };
+  document.addEventListener('pointerup', onUp, true);
+  document.addEventListener('pointercancel', onUp, true);
+  document.addEventListener('touchend', onUp, true);
+  const eat = (e: Event) => {
+    if (swallowArmed || Date.now() < swallowClicksUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === 'click') swallowClicksUntil = 0;
+    }
+  };
+  document.addEventListener('click', eat, true);
+  document.addEventListener('mousedown', eat, true);
+  document.addEventListener('mouseup', eat, true);
+}
+
 export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHold?: boolean } = {}) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -104,6 +134,7 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
     // nothing changes on screen while holding; it pops only once the menu really opens
     timer.current = setTimeout(() => {
       timer.current = null;
+      armReleaseGuard();
       fire();
     }, HOLD_MS);
   };

@@ -17,7 +17,16 @@ export interface DateSpec {
   remind: boolean;
   /** Minutes before; null = the default from Settings. */
   offset: number | null;
+  /** Repeats other than yearly ("daily", "weekdays", ...). */
+  repeat?: Repeat;
+  /** When a repeat stops: a number of times/days/weeks/months, or a day. */
+  repeatFor?: { n: number; unit: 'times' | 'days' | 'weeks' | 'months' };
+  until?: DateSpec['start'];
 }
+
+/** How a date repeats. Yearly is stored as repeats_yearly (older versions of the app know it). */
+export type Repeat = 'daily' | 'weekdays' | 'weekends' | 'weekly' | 'monthly';
+export const REPEATS: Repeat[] = ['daily', 'weekdays', 'weekends', 'weekly', 'monthly'];
 
 /** A date as stored (note_dates row without ids). */
 export interface DateValue {
@@ -28,6 +37,10 @@ export interface DateValue {
   repeats_yearly: boolean;
   reminder: boolean;
   reminder_offset: number | null;
+  /** Repeat other than yearly; null/absent = doesn't (or only yearly). */
+  repeat?: Repeat | null;
+  /** Last day it can happen on (inclusive); null = forever. */
+  repeat_until?: string | null;
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -118,7 +131,7 @@ function parseOffset(tokens: string[]): { minutes: number; used: number } | null
 
 /** Parses the text after "@". */
 export function parseDateText(raw: string): DateSpec | { error: string } {
-  const bad = { error: `"@${raw.trim()}" isn't a date I understand. Try @12/25, @dec 25 3pm, @12/20-12/27 or @12/25 yearly remind.` };
+  const bad = { error: `"@${raw.trim()}" isn't a date I understand. Try @12/25, @dec 25 3pm, @12/20-12/27, @12/25 yearly remind or @tomorrow 8am daily for 5 days.` };
   let s = raw.toLowerCase().trim().replace(/,/g, ' ').replace(/\s+/g, ' ');
   s = s.replace(/\s*-\s*/g, '-').replace(/(\d) (am|pm)\b/g, '$1$2').replace(/\bat\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return { error: 'Type a date after @, like @12/25.' };
@@ -132,6 +145,44 @@ export function parseDateText(raw: string): DateSpec | { error: string } {
     if (t === 'yearly' || t === 'annually' || (t === 'every' && tokens[i + 1] === 'year')) {
       spec.yearly = true;
       if (t === 'every') i++;
+      continue;
+    }
+    const rp = repeatWord(t, tokens[i + 1]);
+    if (rp) {
+      if (spec.repeat || spec.yearly) return bad;
+      spec.repeat = rp.repeat;
+      i += rp.used - 1;
+      continue;
+    }
+    // "every monday": weekly, starting on the coming Monday
+    if (t === 'every' && tokens[i + 1] && WEEKDAY_RE.test(tokens[i + 1])) {
+      if (spec.repeat || spec.yearly) return bad;
+      spec.repeat = 'weekly';
+      continue;
+    }
+    if (t === 'for' || /^\d{1,3}$/.test(t)) {
+      const f = parseRepeatFor(t === 'for' ? tokens.slice(i + 1) : tokens.slice(i));
+      if (f) {
+        if (spec.repeatFor || spec.until) return bad;
+        spec.repeatFor = f.value;
+        i += f.used - (t === 'for' ? 0 : 1);
+        continue;
+      }
+    }
+    if (t === 'until' || t === 'till' || t === 'til' || t === 'thru' || t === 'through') {
+      let found = false;
+      for (let n = Math.min(3, tokens.length - i - 1); n >= 1; n--) {
+        const sub = tokens.slice(i + 1, i + 1 + n).join(' ');
+        const u = parseDateText(sub);
+        if (!('error' in u) && !u.startTime && !u.end && !u.repeat && !u.yearly && !u.remind && !u.repeatFor) {
+          if (spec.repeatFor || spec.until) return bad;
+          spec.until = u.start;
+          i += n;
+          found = true;
+          break;
+        }
+      }
+      if (!found) return bad;
       continue;
     }
     if (t === 'remind' || t === 'reminder' || t === 'remindme') {
@@ -183,7 +234,42 @@ export function parseDateText(raw: string): DateSpec | { error: string } {
   } else {
     return bad;
   }
+  // "for 5 days" or "until fri" alone means every day
+  if (spec.repeat && spec.yearly) return bad;
+  if ((spec.repeatFor || spec.until) && !spec.repeat && !spec.yearly) spec.repeat = 'daily';
   return spec;
+}
+
+function repeatWord(t: string, next: string | undefined): { repeat: Repeat; used: number } | null {
+  const one: Record<string, Repeat> = {
+    daily: 'daily', everyday: 'daily', weekdays: 'weekdays', weekends: 'weekends', weekly: 'weekly', monthly: 'monthly',
+  };
+  if (one[t]) return { repeat: one[t], used: 1 };
+  if (t === 'every' && next) {
+    const two: Record<string, Repeat> = {
+      day: 'daily', weekday: 'weekdays', weekdays: 'weekdays', weekend: 'weekends', weekends: 'weekends', week: 'weekly', month: 'monthly',
+    };
+    if (two[next]) return { repeat: two[next], used: 2 };
+  }
+  return null;
+}
+
+/** "5 days", "2 weeks", "3 months", "10 times", "10x" */
+function parseRepeatFor(tokens: string[]): { value: NonNullable<DateSpec['repeatFor']>; used: number } | null {
+  const m = /^(\d{1,3})(x|times?|days?|d|weeks?|w|wks?|months?|mo)?$/.exec(tokens[0] ?? '');
+  if (!m) return null;
+  let unitWord = m[2];
+  let used = 1;
+  if (!unitWord) {
+    const u = /^(x|times?|days?|weeks?|wks?|months?)$/.exec(tokens[1] ?? '');
+    if (!u) return null;
+    unitWord = u[1];
+    used = 2;
+  }
+  const n = Number(m[1]);
+  if (n < 1) return null;
+  const unit = unitWord === 'x' || unitWord.startsWith('time') ? 'times' : unitWord.startsWith('d') ? 'days' : unitWord.startsWith('w') ? 'weeks' : 'months';
+  return { value: { n, unit }, used };
 }
 
 /**
@@ -249,6 +335,45 @@ export function resolveDate(spec: DateSpec, today: string): DateValue | { error:
   if (spec.endTime && spec.startTime && spec.endTime <= spec.startTime && !end) {
     return { error: 'The end time has to be after the start time.' };
   }
+  const repeat = spec.repeat ?? null;
+  if (repeat && end) return { error: 'A repeating date can\'t be a range of days (a yearly one can).' };
+  let until: string | null = null;
+  if (spec.until) {
+    if ('rel' in spec.until) until = addDays(today, spec.until.rel);
+    else if ('weekday' in spec.until) {
+      let n = (spec.until.weekday - weekdayOf(start) + 7) % 7;
+      if (n === 0) n = 7;
+      until = addDays(start, n);
+    } else {
+      const { m, d } = spec.until;
+      let y = spec.until.y ?? parseYmd(start).y;
+      if (spec.until.y === undefined && valid(y, m, d) && ymd(y, m, d) < start) y++;
+      if (!valid(y, m, d)) return { error: `${m}/${d} isn't a real date.` };
+      until = ymd(y, m, d);
+    }
+    if (until < start) return { error: 'A repeat has to end after it starts.' };
+  } else if (spec.repeatFor) {
+    const { n, unit } = spec.repeatFor;
+    if (n > 999) return { error: 'That\'s too many times — up to 999.' };
+    if (unit === 'days') until = addDays(start, n - 1);
+    else if (unit === 'weeks') until = addDays(start, n * 7 - 1);
+    else if (unit === 'months') until = addDays(addMonths(start, n), -1);
+    else {
+      // the day of the nth time
+      const rule = repeat ?? (spec.yearly ? 'yearly' : null);
+      if (!rule) return { error: 'Say how it repeats, like "daily 5 times".' };
+      let day = start;
+      let count = 0;
+      for (let i = 0; i < 40000; i++) {
+        if (matchesRule(rule, start, day)) {
+          count++;
+          if (count === n) break;
+        }
+        day = rule === 'yearly' ? shiftYears(start, count) : addDays(day, 1);
+      }
+      until = day;
+    }
+  }
   return {
     start_date: start,
     end_date: end,
@@ -257,7 +382,49 @@ export function resolveDate(spec: DateSpec, today: string): DateValue | { error:
     repeats_yearly: spec.yearly,
     reminder: spec.remind,
     reminder_offset: spec.offset,
+    repeat,
+    repeat_until: until,
   };
+}
+
+function addMonths(date: string, n: number) {
+  const { y, m, d } = parseYmd(date);
+  const t = (m - 1) + n;
+  const yy = y + Math.floor(t / 12);
+  const mm = (t % 12) + 1;
+  return ymd(yy, mm, Math.min(d, daysIn(yy, mm)));
+}
+
+type Rule = Repeat | 'yearly';
+/** The repeat of a stored date, yearly included (null = happens once). */
+export function ruleOf(v: Pick<DateValue, 'repeats_yearly' | 'repeat'>): Rule | null {
+  return v.repeat ?? (v.repeats_yearly ? 'yearly' : null);
+}
+
+/** Is `day` (on or after start) one of the days a rule repeats on? */
+function matchesRule(rule: Rule, start: string, day: string): boolean {
+  if (day < start) return false;
+  const wd = weekdayOf(day);
+  switch (rule) {
+    case 'daily':
+      return true;
+    case 'weekdays':
+      return wd >= 1 && wd <= 5;
+    case 'weekends':
+      return wd === 0 || wd === 6;
+    case 'weekly':
+      return wd === weekdayOf(start);
+    case 'monthly': {
+      const s = parseYmd(start);
+      const t = parseYmd(day);
+      return t.d === Math.min(s.d, daysIn(t.y, t.m));
+    }
+    case 'yearly': {
+      const s = parseYmd(start);
+      const t = parseYmd(day);
+      return t.m === s.m && t.d === Math.min(s.d, daysIn(t.y, t.m));
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -297,17 +464,46 @@ export function describeDate(v: DateValue, today?: string) {
   if (v.repeats_yearly) day = day.replace(/, \d{4}/g, '');
   parts.push(day);
   if (v.start_time) parts[0] += `, ${fmtTime(v.start_time)}${v.end_time ? `–${fmtTime(v.end_time)}` : ''}`;
-  if (v.repeats_yearly) parts.push('yearly');
+  const rule = ruleOf(v);
+  if (rule) parts.push(ruleLabel(rule, v.start_date));
+  if (rule && v.repeat_until) parts.push(`until ${fmtDay(v.repeat_until, today)}`);
   if (v.reminder) parts.push(v.reminder_offset ? `reminder ${fmtOffset(v.reminder_offset)}` : 'reminder');
   return parts.join(' · ');
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export function ruleLabel(rule: Rule, start: string) {
+  switch (rule) {
+    case 'daily':
+      return 'every day';
+    case 'weekdays':
+      return 'weekdays';
+    case 'weekends':
+      return 'weekends';
+    case 'weekly':
+      return `every ${WEEKDAY_NAMES[weekdayOf(start)]}`;
+    case 'monthly':
+      return 'monthly';
+    case 'yearly':
+      return 'yearly';
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Calendar
 
 /** Does this date fall on (or span) the given day? Yearly dates repeat every year. */
-export function occursOn(v: Pick<DateValue, 'start_date' | 'end_date' | 'repeats_yearly'>, day: string): boolean {
+type Occ = Pick<DateValue, 'start_date' | 'end_date' | 'repeats_yearly' | 'repeat' | 'repeat_until'>;
+export function occursOn(v: Occ, day: string): boolean {
   const end = v.end_date ?? v.start_date;
+  if (v.repeat_until && day > v.repeat_until && (v.repeat || v.repeats_yearly)) {
+    // a yearly range that started before "until" still runs to its end
+    if (!v.repeats_yearly || !v.end_date) return false;
+    const s = occurrenceStartRaw(v, day);
+    if (!s || s > v.repeat_until) return false;
+    return true;
+  }
+  if (v.repeat) return matchesRule(v.repeat, v.start_date, day);
   if (!v.repeats_yearly) return day >= v.start_date && day <= end;
   if (day < v.start_date) return false;
   // shift the range to the year that could contain this day
@@ -329,8 +525,12 @@ function shiftYears(date: string, n: number) {
 }
 
 /** The start of the occurrence that contains `day` (or null). */
-export function occurrenceStart(v: Pick<DateValue, 'start_date' | 'end_date' | 'repeats_yearly'>, day: string): string | null {
+export function occurrenceStart(v: Occ, day: string): string | null {
   if (!occursOn(v, day)) return null;
+  return occurrenceStartRaw(v, day);
+}
+function occurrenceStartRaw(v: Occ, day: string): string | null {
+  if (v.repeat) return day;
   if (!v.repeats_yearly) return v.start_date;
   const dy = parseYmd(day).y;
   for (const y of [dy, dy - 1]) {
@@ -395,6 +595,19 @@ export function nextReminder(
   if (!v.reminder) return null;
   const offset = v.reminder_offset ?? (v.start_time ? prefs.defaultOffset : 0);
   const fire = (day: string) => zonedToUtc(day, v.start_time ?? prefs.defaultTime, tz) - offset * 60_000;
+  const until = v.repeat_until ?? null;
+  if (v.repeat) {
+    // the first day whose reminder isn't before `after`
+    let day = addDays(todayIn(tz, after + offset * 60_000), -2);
+    if (day < v.start_date) day = v.start_date;
+    for (let i = 0; i < 800; i++, day = addDays(day, 1)) {
+      if (until && day > until) return null;
+      if (!matchesRule(v.repeat, v.start_date, day)) continue;
+      const at = fire(day);
+      if (at >= after) return { at, occurrence: day };
+    }
+    return null;
+  }
   if (!v.repeats_yearly) {
     const at = fire(v.start_date);
     return at >= after ? { at, occurrence: v.start_date } : null;
@@ -403,6 +616,7 @@ export function nextReminder(
   const fromYear = Math.max(startYear, new Date(after).getUTCFullYear() - 1);
   for (let y = fromYear; y <= fromYear + 2; y++) {
     const day = shiftYears(v.start_date, y - startYear);
+    if (until && day > until) return null;
     const at = fire(day);
     if (at >= after) return { at, occurrence: day };
   }
