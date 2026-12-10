@@ -63,7 +63,7 @@ export function useTypingFocus() {
 /**
  * Hold gesture: fires after HOLD_MS without moving. Returns props to spread
  * on the element. Nothing changes while the finger is down (so nothing looks
- * like it's opening before it does); when the hold fires it gets data-held (a short pop).
+ * like it's opening before it does); when the hold fires the menu simply opens.
  * A normal tap still calls onTap.
  */
 /** How long a press must last to open a hold menu. */
@@ -77,14 +77,39 @@ export const HOLD_MS = 300;
  */
 let swallowArmed = 0;
 let swallowClicksUntil = 0;
-function armReleaseGuard() {
+/** While a finger that opened a menu is still down, nothing on the page can be selected. */
+let holdingTimer: ReturnType<typeof setTimeout> | null = null;
+function setHolding(on: boolean) {
+  if (typeof document === 'undefined') return;
+  if (holdingTimer) clearTimeout(holdingTimer);
+  holdingTimer = null;
+  if (on) document.documentElement.dataset.holding = '';
+  else
+    holdingTimer = setTimeout(() => {
+      delete document.documentElement.dataset.holding;
+      window.getSelection()?.removeAllRanges();
+    }, 600);
+  window.getSelection()?.removeAllRanges();
+}
+export function armReleaseGuard() {
   swallowArmed = Date.now();
+  setHolding(true);
 }
 if (typeof document !== 'undefined') {
   const onUp = () => {
-    if (swallowArmed && Date.now() - swallowArmed < 10000) swallowClicksUntil = Date.now() + 450;
+    if (swallowArmed && Date.now() - swallowArmed < 10000) {
+      swallowClicksUntil = Date.now() + 700;
+      setHolding(false);
+    }
     swallowArmed = 0;
   };
+  // a phone's own long-press (text selection, link preview) is blocked while holding
+  document.addEventListener('selectstart', (e) => {
+    if (swallowArmed) e.preventDefault();
+  }, true);
+  document.addEventListener('contextmenu', (e) => {
+    if (swallowArmed) e.preventDefault();
+  }, true);
   document.addEventListener('pointerup', onUp, true);
   document.addEventListener('pointercancel', onUp, true);
   document.addEventListener('touchend', onUp, true);
@@ -105,19 +130,13 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
   const firedAt = useRef(0);
-  const [pressing, setPressing] = useState(false);
-  const [popped, setPopped] = useState(false);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    setPressing(false);
   };
   const fire = () => {
     held.current = true;
     firedAt.current = Date.now();
-    setPressing(false);
-    setPopped(true);
-    setTimeout(() => setPopped(false), 320);
     navigator.vibrate?.(12);
     onHold();
   };
@@ -167,8 +186,7 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   }, []);
   return {
     onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onPointerLeave: onPointerUp, onClick, onContextMenu,
-    'data-pressing': pressing ? '' : undefined,
-    'data-held': popped ? '' : undefined,
+    'data-hold': '',
   };
 }
 

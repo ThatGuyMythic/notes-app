@@ -7,7 +7,7 @@ import { reorderPins, toast, unpin } from '../lib/app';
 import { db } from '../lib/db';
 import { search } from '../lib/search';
 import type { Folder, Pin } from '../shared/types';
-import { HOLD_MS, usePrefs } from './hooks';
+import { armReleaseGuard, HOLD_MS, usePrefs } from './hooks';
 import { useUi } from './ui';
 
 const keyOf = (p: Pin) => (p.kind === 'search' ? `s:${p.term.toLowerCase()}` : `f:${p.id}`);
@@ -59,7 +59,7 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
     };
     el.addEventListener('touchmove', stop, { passive: false });
     return () => el.removeEventListener('touchmove', stop);
-  }, []);
+  }, [pins.length > 0]);
 
   if (pins.length === 0) return null;
   const byKey = new Map(pins.map((p) => [keyOf(p), p]));
@@ -88,9 +88,11 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
     const st = {
       key, x: e.clientX, y: e.clientY, held: false, moved: false,
       timer: setTimeout(() => {
+        // the menu opens now; sliding the finger afterwards picks the chip up instead
         st.held = true;
+        armReleaseGuard();
         navigator.vibrate?.(12);
-        setOrder(pins.map(keyOf));
+        menu(p);
       }, HOLD_MS),
     };
     press.current = st;
@@ -108,7 +110,11 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
       return;
     }
     if (!far && !st.moved) return;
-    st.moved = true;
+    if (!st.moved) {
+      st.moved = true;
+      ui.close();
+      setOrder(pins.map(keyOf));
+    }
     const under = document
       .elementsFromPoint(e.clientX, e.clientY)
       .find((el) => (el as HTMLElement).dataset?.pin && (el as HTMLElement).dataset.pin !== st.key) as HTMLElement | undefined;
@@ -133,12 +139,15 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
       else ui.push({ name: 'folder', id: p.id });
       return;
     }
-    if (st.moved && order) {
-      void reorderPins(order.map((k) => byKey.get(k)!).filter(Boolean));
-    } else {
-      menu(p);
-    }
-    setOrder(null);
+    finishDrag(st);
+  }
+  function finishDrag(st: { moved: boolean }) {
+    if (st.moved) {
+      setOrder((o) => {
+        if (o) void reorderPins(o.map((k) => byKey.get(k)!).filter(Boolean));
+        return null;
+      });
+    } else setOrder(null);
   }
 
   return (
@@ -156,9 +165,12 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
             onPointerMove={move}
             onPointerUp={() => up(p)}
             onPointerCancel={() => {
-              if (press.current) clearTimeout(press.current.timer);
+              const st = press.current;
               press.current = null;
-              setOrder(null);
+              if (!st) return;
+              clearTimeout(st.timer);
+              // an open menu stays open; a chip being moved is dropped where it is
+              if (st.held) finishDrag(st);
             }}
             onContextMenu={(e) => {
               e.preventDefault();

@@ -225,9 +225,28 @@ export function Sheet({ title, onClose, children }: { title?: string; onClose: (
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  // the finger that opened this menu may still be down: its release isn't a tap here
+  const downOn = useRef<'backdrop' | 'sheet' | null>(null);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+    <div
+      className="sheet-backdrop"
+      onPointerDown={(e) => (downOn.current = e.target === e.currentTarget ? 'backdrop' : 'sheet')}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && (downOn.current === 'backdrop' || e.detail === 0)) onClose();
+      }}
+    >
+      <div
+        className="sheet"
+        onClickCapture={(e) => {
+          if (e.detail !== 0 && downOn.current !== 'sheet') {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={title}
+      >
         <div className="sheet-grip" />
         {title && <h3 className="sheet-title">{title}</h3>}
         {children}
