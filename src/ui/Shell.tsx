@@ -8,7 +8,7 @@ import { LinksScreen, LinkViewScreen } from './Links';
 import { WhiteboardsTab } from './Whiteboard';
 import { NotificationsScreen, useDeletionNotices, useOpenFromNotifications } from './Notifications';
 import { usePrefs } from './hooks';
-import { NavProvider, Sidebar } from './nav';
+import { NavProvider, Sidebar, BottomBar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from './Screens';
 import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
@@ -102,6 +102,7 @@ export function Shell() {
       {r.name === 'whiteboards' && <WhiteboardsTab />}
       {r.name === 'links' && <LinksScreen key={r.folder ?? 'top'} folderId={r.folder} />}
       {r.name === 'linkview' && <LinkViewScreen key={r.id} id={r.id} />}
+      <BottomBar />
       </div>
 
       {update && (

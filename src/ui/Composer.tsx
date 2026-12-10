@@ -382,6 +382,11 @@ export function Composer(p: ComposerProps) {
         </div>
       )}
       <div className="composer-tools">
+        {p.mode !== 'home' && (
+          <button className="chip-btn home-chip" onClick={() => ui.reset({ name: 'home' })} aria-label="Home chat">
+            <Icon name="home" /> Home
+          </button>
+        )}
         <button className="chip-btn" onClick={openFolderBox}><Icon name="folder" /> Folder</button>
         <button className="chip-btn" onClick={openNoteBox}><Icon name="note" /> Note</button>
         <button className="chip-btn" onClick={openBoardBox}><Icon name="board" /> Whiteboard</button>

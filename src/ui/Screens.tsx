@@ -18,7 +18,7 @@ import { Chat } from './Chat';
 import { Icon } from './Icon';
 import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
 import { formatBytes } from '../lib/media/plan';
-import { NavButton } from './nav';
+import { BottomBar, NavButton } from './nav';
 import { PinChips } from './Pins';
 import { WhiteboardScreen } from './Whiteboard';
 import { openSavedLink } from './Links';
@@ -733,6 +733,7 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
           />
         </div>
       )}
+      {mode === 'notes' && <BottomBar always />}
     </div>
   );
 }

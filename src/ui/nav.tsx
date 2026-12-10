@@ -136,3 +136,32 @@ export function Sidebar() {
     </aside>
   );
 }
+
+/**
+ * Phone: a tab bar along the bottom of screens without a typing box (Folders,
+ * Calendar, Links…), so the home chat is always one tap away.
+ */
+const BAR: { route: Route; label: string; icon: string }[] = [
+  { route: { name: 'home' }, label: 'Home', icon: 'home' },
+  { route: { name: 'folders' }, label: 'Folders', icon: 'folder' },
+  { route: { name: 'calendar' }, label: 'Calendar', icon: 'calendar' },
+  { route: { name: 'links' }, label: 'Links', icon: 'links' },
+  { route: { name: 'friends' }, label: 'Friends', icon: 'friends' },
+];
+const WITH_BAR = new Set(['folders', 'calendar', 'whiteboards', 'links', 'friends', 'settings', 'notifications']);
+
+export function BottomBar({ always = false }: { always?: boolean }) {
+  const ui = useUi();
+  if (!always && !WITH_BAR.has(ui.route.name)) return null;
+  return (
+    <nav className="bottom-bar" aria-label="Main">
+      {BAR.map((t) => (
+        <button key={t.label} className={same(t.route, ui.route) ? 'on' : ''} onClick={() => ui.reset(t.route)} aria-current={same(t.route, ui.route) ? 'page' : undefined}>
+          <Icon name={t.icon} size={22} />
+          <span>{t.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+

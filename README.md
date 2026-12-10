@@ -8,9 +8,9 @@ dates, calendar, inline links, reminders and web push (5); whiteboards and the L
 friends and shared folders (7); quick capture, link previews and install polish (8).
 
 Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
-7 friends and shared folders · 8 quick capture, link previews, install polish · 9 texting
-number · 10 final check: a checklist of everything to test, plus any visual changes (added by
-the owner).
+7 friends and shared folders · 8 quick capture, link previews, install polish · 9 final
+check: a checklist of everything to test, plus any visual changes (added by the owner) · 10
+texting number (moved last by the owner).
 
 The spec lives with the owner; this repo follows its stage plan.
 
@@ -285,6 +285,9 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - **Install polish**: an Install button in Settings (and a one-time banner on the home screen) where
   the browser offers it, install screenshots, app shortcuts, and opening the already-open window
   for shares and shortcuts.
+- On a phone, screens without a typing box (Folders, a folder's notes, Calendar, Links, Friends,
+  Settings) have a tab bar at the bottom with Home first; chats have a "Home" button next to
+  Folder / Note / Whiteboard. (Owner's request: getting back to the home chat was awkward.)
 - The Folders tab shows folders as icons in a grid (owner's request), not the spec's list with
   previews and times.
 
