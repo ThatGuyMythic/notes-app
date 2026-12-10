@@ -9,7 +9,8 @@ import { WhiteboardsTab } from './Whiteboard';
 import { NotificationsScreen, useOpenFromNotifications } from './Notifications';
 import { usePrefs } from './hooks';
 import { NavProvider, Sidebar } from './nav';
-import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen, SoonScreen } from './Screens';
+import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from './Screens';
+import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
 
 const BASES = {
@@ -94,7 +95,7 @@ export function Shell() {
       {r.name === 'folder' && <FolderScreen key={r.id} id={r.id} mode={r.mode} />}
       {r.name === 'note' && <NoteScreen key={r.id} id={r.id} version={r.version} />}
       {r.name === 'settings' && <SettingsScreen />}
-      {r.name === 'soon' && <SoonScreen tab={r.tab} />}
+      {r.name === 'friends' && <FriendsScreen />}
       {r.name === 'calendar' && <CalendarScreen key={r.day ?? 'cal'} day={r.day} />}
       {r.name === 'notifications' && <NotificationsScreen />}
       {r.name === 'whiteboards' && <WhiteboardsTab />}

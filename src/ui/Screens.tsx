@@ -9,6 +9,9 @@ import { db, requestPersistence } from '../lib/db';
 import { searchLinks, search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
 import { folderPath, versionPosition } from '../shared/resolver';
 import type { Folder, Note, SavedLink } from '../shared/types';
+import type { ViewFolder } from '../lib/folders';
+import { MembersSheet, ShareSheet } from './Friends';
+import { leaveFolder } from '../lib/sharing';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
 import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
@@ -23,10 +26,15 @@ import { type SheetAction, useUi } from './ui';
 // ---------------------------------------------------------------------------
 // shared bits
 
-export function FolderAvatar({ folder, size = 40 }: { folder: Folder; size?: number }) {
+export function FolderAvatar({ folder, size = 40 }: { folder: Folder & { shared?: boolean }; size?: number }) {
   return (
-    <div className="avatar" style={{ background: folder.color, width: size, height: size, fontSize: size * 0.45 }}>
-      {folder.avatar || folder.name.charAt(0).toUpperCase()}
+    <div className="avatar" style={{ ['--c' as string]: folder.color, width: size, height: size, fontSize: size * 0.45 }}>
+      <span className="avatar-glyph">{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
+      {folder.shared && (
+        <span className="avatar-badge" title="Shared">
+          <Icon name="group" size={Math.max(10, Math.round(size * 0.28))} />
+        </span>
+      )}
     </div>
   );
 }
@@ -43,18 +51,26 @@ function descendants(id: string, folders: Folder[]) {
 
 function useFolderMenu() {
   const ui = useUi();
-  return (f: Folder, folders: Folder[]) => {
+  return (f: ViewFolder, folders: ViewFolder[]) => {
     const done = (err: string | null) => err && toast(err);
+    const me = currentUser();
+    const sharing: SheetAction[] = f.is_main
+      ? []
+      : [
+          ...(f.shared || f.joined ? [{ label: 'People', run: () => ui.show(<MembersSheet folder={f} onClose={ui.close} />) }] : []),
+          ...(!f.joined || f.owner_id === me ? [{ label: f.is_shared ? 'Invite friends…' : 'Share…', run: () => ui.show(<ShareSheet folder={f} onClose={ui.close} />) }] : []),
+        ];
     ui.actions(f.name, [
+      ...sharing,
       {
-        label: 'Rename', disabled: f.is_main, hint: f.is_main ? 'main is fixed' : undefined,
+        label: f.joined ? 'Rename (just for me)' : 'Rename', disabled: f.is_main, hint: f.is_main ? 'main is fixed' : undefined,
         run: async () => {
-          const name = await ui.prompt('Rename folder', f.name);
+          const name = await ui.prompt(f.joined ? 'Your name for this folder (only you see it)' : 'Rename folder', f.name);
           if (name !== null) done(await renameFolder(f.id, name));
         },
       },
       {
-        label: 'Move', disabled: f.is_main,
+        label: 'Move', disabled: f.is_main || f.joined, hint: f.joined ? 'shared with you' : undefined,
         run: async () => {
           const to = await ui.pickFolder('Move to…', folders, { allowTop: true, exclude: descendants(f.id, folders), current: f.parent_folder_id });
           if (to !== undefined) done(await moveFolder(f.id, to));
@@ -81,8 +97,19 @@ function useFolderMenu() {
         },
       },
       { label: 'Export (zip)', run: () => exportZip({ kind: 'folder', id: f.id }).catch((e) => toast(`Export failed: ${(e as Error).message}`)) },
+      ...(f.joined
+        ? [{
+            label: 'Leave folder', danger: true,
+            run: async () => {
+              if (!(await ui.confirm(`Leave “${f.name}”? You'll keep your own copy of everything in it as it is now; the others keep the folder.`, 'Leave'))) return;
+              const err = await leaveFolder(f.id);
+              toast(err ?? `You left “${f.name}”. Your copy is in your folders.`);
+              if (!err && ui.route.name === 'folder' && ui.route.id === f.id) ui.reset({ name: 'folders' });
+            },
+          }]
+        : []),
       {
-        label: 'Delete', danger: true, disabled: f.is_main,
+        label: 'Delete', danger: true, disabled: f.is_main || f.joined, hint: f.joined ? 'leave it instead' : undefined,
         run: async () => {
           if (await ui.confirm(`"${f.name}" and everything inside it (sub-folders, notes, bubbles) will be deleted permanently.`)) {
             done(await deleteFolder(f.id));
@@ -944,7 +971,7 @@ export function SettingsScreen() {
             </button>
           </div>
         </section>
-        <p className="muted small center">Stage 1 build</p>
+        <p className="muted small center">Kitt</p>
       </div>
     </div>
   );
@@ -1124,26 +1151,6 @@ function UploadQueue() {
           </div>
         );
       })}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Tabs that arrive in later stages
-
-const SOON = {
-  calendar: ['Calendar', 5],
-  whiteboards: ['Whiteboards', 6],
-  links: ['Links', 6],
-  friends: ['Friends', 7],
-} as const;
-
-export function SoonScreen({ tab }: { tab: keyof typeof SOON }) {
-  const [name, stage] = SOON[tab];
-  return (
-    <div className="screen">
-      <header className="top"><h1>{name}</h1><NavButton /></header>
-      <div className="empty"><p>{name} arrives in stage {stage}.</p></div>
     </div>
   );
 }

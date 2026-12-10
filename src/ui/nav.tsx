@@ -39,11 +39,11 @@ const TABS: { route: Route; label: string; icon: string }[] = [
   { route: { name: 'folders' }, label: 'Folders', icon: 'folder' },
   { route: { name: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
   { route: { name: 'links' }, label: 'Links', icon: 'links' },
-  { route: { name: 'soon', tab: 'friends' }, label: 'Friends', icon: 'friends' },
+  { route: { name: 'friends' }, label: 'Friends', icon: 'friends' },
   { route: { name: 'settings' }, label: 'Settings', icon: 'settings' },
 ];
 
-const same = (a: Route, b: Route) => a.name === b.name && (a.name !== 'soon' || (b.name === 'soon' && a.tab === b.tab));
+const same = (a: Route, b: Route) => a.name === b.name;
 
 function NavMenu() {
   const nav = useContext(NavCtx)!;

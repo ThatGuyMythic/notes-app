@@ -32,7 +32,8 @@ export interface ComposerProps {
   /** Current folder (main at home). */
   folderId: string;
   side: Side;
-  onFlip(): void;
+  /** Absent in shared folders: bubbles go on the author's side there. */
+  onFlip?(): void;
   /** A bubble is picked to merge into: no list-name box. */
   merging?: boolean;
   mergeLabel?: string | null;
@@ -430,7 +431,7 @@ export function Composer(p: ComposerProps) {
         <button className="icon-btn" aria-label="New line" title="New line" onClick={insertNewline} onMouseDown={(e) => e.preventDefault()}>
           <Icon name="newline" />
         </button>
-        {(
+        {p.onFlip && (
           <button
             className={`icon-btn flip ${p.side}`}
             aria-label={`Next bubble on the ${p.side}. Tap to flip.`}

@@ -6,6 +6,7 @@ import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../sh
 import type { Entry, MediaDraft, Op, Pin, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
 import { localLookup } from './lookup';
+import type { ViewFolder } from './folders';
 import { commit, SyncEngine } from './sync';
 import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
@@ -262,6 +263,10 @@ export async function renameFolder(id: string, name: string) {
   if (f.is_main) return "The main folder can't be renamed.";
   name = name.trim();
   if (name === f.name) return null;
+  if ((f as ViewFolder).joined) {
+    const { setMyFolderName } = await import('./sharing');
+    return setMyFolderName(id, name);
+  }
   const problem = folderNameProblem(name, folders, notes.filter((n) => !n.is_central), id);
   if (problem) return problem + '.';
   return run([{ t: 'folders', op: 'update', row: { id, name } }]);
@@ -344,9 +349,10 @@ export async function deleteNote(id: string) {
   return r;
 }
 
-export async function editTextEntry(id: string, body: string) {
+/** `base` is the text the edit started from: if someone else changed the bubble meanwhile, the server keeps both. */
+export async function editTextEntry(id: string, body: string, base?: string) {
   if (!body.trim()) return "A bubble can't be empty. Delete it instead.";
-  return run([{ t: 'entries', op: 'update', row: { id, body, edited_at: new Date().toISOString() } }]);
+  return run([{ t: 'entries', op: 'update', row: { id, body, edited_at: new Date().toISOString(), ...(base !== undefined ? { _base_body: base } : {}) } }]);
 }
 
 /** Edit a checklist: `text` is the list name on line 1, then one item per line ("- " optional). */

@@ -15,7 +15,7 @@ export type Route =
   | { name: 'whiteboards' }
   | { name: 'links'; folder?: string }
   | { name: 'linkview'; id: string }
-  | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };
+  | { name: 'friends' };
 
 export interface SheetAction {
   label: string;
@@ -37,7 +37,7 @@ interface UiApi {
   confirm(message: string, okLabel?: string): Promise<boolean>;
   prompt(title: string, initial?: string, okLabel?: string): Promise<string | null>;
   pickFolder(title: string, folders: Folder[], opts?: { allowTop?: boolean; exclude?: Set<string>; current?: string | null }): Promise<string | null | undefined>;
-  pickColor(current: string): Promise<string | null>;
+  pickColor(current: string, title?: string, colors?: string[]): Promise<string | null>;
   show(node: ReactNode): void;
   close(): void;
 }
@@ -185,16 +185,16 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
           </Sheet>,
         );
       }),
-    pickColor: (current) =>
+    pickColor: (current, title = 'Color', colors = FOLDER_COLORS) =>
       new Promise((resolve) => {
         const done = (v: string | null) => {
           setSheet(null);
           resolve(v);
         };
         setSheet(
-          <Sheet title="Folder color" onClose={() => done(null)}>
+          <Sheet title={title} onClose={() => done(null)}>
             <div className="swatches">
-              {FOLDER_COLORS.map((c) => (
+              {colors.map((c) => (
                 <button key={c} className={`swatch${c === current ? ' on' : ''}`} style={{ background: c }} aria-label={c} onClick={() => done(c)} />
               ))}
             </div>

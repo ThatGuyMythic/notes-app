@@ -14,6 +14,9 @@ import { Composer } from './Composer';
 import { timeLabel, useHold, usePrefs } from './hooks';
 import { MediaGroup } from './Media';
 import { Sheet, useUi } from './ui';
+import type { ViewFolder } from '../lib/folders';
+import { lockEntry, unlockEntry } from '../lib/sharing';
+import { personColor } from './Friends';
 
 export interface ChatProps {
   mode: Ctx['mode'];
@@ -70,6 +73,28 @@ export function Chat(p: ChatProps) {
   }, [undo]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const me = currentUser();
+  // shared folders: bubbles sit on their author's side, with names on others'
+  const shared = !!(p.folders.find((f) => f.id === p.folderId) as ViewFolder | undefined)?.shared;
+  const authors = useLiveQuery(async () => (shared ? new Map((await db.profiles.toArray()).map((x) => [x.id, x.display_name || x.username])) : new Map<string, string>()), [shared]);
+
+  // editing a bubble in a shared folder holds a lock so two people don't clash
+  async function startEditing(e: Entry) {
+    if (shared && e.type !== 'media') {
+      const holder = await lockEntry(e.id);
+      if (holder) return toast(holder);
+    }
+    setEditing(e.id);
+  }
+  useEffect(() => {
+    if (!editing || !shared) return;
+    const id = editing;
+    const t = setInterval(() => void lockEntry(id), 60_000);
+    return () => {
+      clearInterval(t);
+      unlockEntry(id);
+    };
+  }, [editing, shared]);
 
   const data = useLiveQuery(async () => {
     let entries: Entry[] = [];
@@ -142,7 +167,7 @@ export function Chat(p: ChatProps) {
     const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
     const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
-      ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', run: () => setEditing(e.id) }]),
+      ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', run: () => startEditing(e) }]),
       ...ds.map((d) => ({
         label: `Remove date ${describeDate(d, todayStr())}`,
         run: async () => {
@@ -156,7 +181,7 @@ export function Chat(p: ChatProps) {
           ? [{ label: 'Regenerate display copies', hint: 'Uses your quality setting', run: () => media.regenerate(mine.map((m) => m.id)) }]
           : []
         : [{ label: 'Merge into this', hint: 'Next message goes here', run: () => setMergeId(e.id) }]),
-      { label: `Move to the ${e.side === 'right' ? 'left' : 'right'}`, run: async () => report(await setEntrySide(e.id, e.side === 'right' ? 'left' : 'right')) },
+      ...(shared ? [] : [{ label: `Move to the ${e.side === 'right' ? 'left' : 'right'}`, run: async () => report(await setEntrySide(e.id, e.side === 'right' ? 'left' : 'right')) }]),
       {
         label: 'Delete',
         danger: true,
@@ -180,11 +205,16 @@ export function Chat(p: ChatProps) {
         {p.header}
         <div className="spacer" />
         {data && list.length === 0 && p.empty}
-        {list.map((it) =>
+        {list.map((it, i) =>
           it.kind === 'entry' ? (
             <Bubble
               key={it.entry.id}
-              entry={it.entry}
+              entry={shared ? { ...it.entry, side: it.entry.author_id === me ? 'right' : 'left' } : it.entry}
+              author={
+                shared && it.entry.author_id !== me && !(i > 0 && list[i - 1].kind === 'entry' && (list[i - 1] as { entry: Entry }).entry.author_id === it.entry.author_id)
+                  ? { id: it.entry.author_id, name: authors?.get(it.entry.author_id) ?? 'Someone' }
+                  : undefined
+              }
               items={itemsOf(it.entry.id)}
               media={mediaOf(it.entry.id)}
               dates={datesOf(it.entry.id)}
@@ -200,7 +230,7 @@ export function Chat(p: ChatProps) {
                     ? await editChecklist(it.entry, text)
                     : it.entry.type === 'media'
                       ? await editCaption(it.entry.id, text)
-                      : await editTextEntry(it.entry.id, text),
+                      : await editTextEntry(it.entry.id, text, shared ? it.entry.body : undefined),
                 );
               }}
             />
@@ -224,7 +254,7 @@ export function Chat(p: ChatProps) {
         folders={p.folders}
         folderId={p.folderId}
         side={side}
-        onFlip={() => setSide((s) => (s === 'right' ? 'left' : 'right'))}
+        onFlip={shared ? undefined : () => setSide((s) => (s === 'right' ? 'left' : 'right'))}
         merging={!!mergeEntry}
         mergeLabel={mergeEntry ? (mergeEntry.type === 'checklist' ? `list “${mergeEntry.body}”` : `“${mergeText.slice(0, 20)}${mergeText.length > 20 ? '…' : ''}”`) : null}
         onClearMerge={() => setMergeId(null)}
@@ -251,6 +281,8 @@ function ReplyView({ reply, onOpen }: { reply: Reply; onOpen(): void }) {
 
 interface BubbleProps {
   entry: Entry;
+  /** Shown above someone else's bubbles in a shared folder. */
+  author?: { id: string; name: string };
   items: EntryItem[];
   media: Media[];
   dates: NoteDate[];
@@ -261,7 +293,7 @@ interface BubbleProps {
   onDoneEditing(text: string | null): void;
 }
 
-function Bubble({ entry, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
+function Bubble({ entry, author, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
   const hold = useHold(onHold);
   const ui = useUi();
   // links show as "#work" while editing and go back to links on save
@@ -276,7 +308,8 @@ function Bubble({ entry, items, media: mediaRows, dates, selected, editing, onHo
   }, [editing]);
 
   return (
-    <div className={`bubble-row ${entry.side}`}>
+    <div className={`bubble-row ${entry.side}${author ? ' has-author' : ''}`}>
+      {author && <div className="bubble-author" style={{ color: personColor(author.id) }}>{author.name}</div>}
       <div className={`bubble ${entry.type}${selected ? ' selected' : ''}${editing ? ' editing' : ''}`} {...(editing ? {} : hold)}>
         {editing ? (
           <div className="edit">
@@ -409,7 +442,7 @@ export function parseLinkBody(body: string): { url: string; title: string } | nu
   }
 }
 
-/** A link bubble (from the Links tab). Previews arrive in stage 8. */
+/** A link bubble (shared from the Links tab). */
 function LinkCard({ body }: { body: string }) {
   const ui = useUi();
   const l = parseLinkBody(body);
