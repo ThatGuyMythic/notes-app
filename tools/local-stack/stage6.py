@@ -5,7 +5,7 @@ def psql(q): return subprocess.run(['psql','-h','/tmp/stack','-p','54322','-U','
 with sync_playwright() as p:
     b=p.chromium.launch()
     for name,vp in [('phone',{'width':412,'height':860}),('desktop',{'width':1280,'height':860})]:
-        page=b.new_page(viewport=vp); errs=[]; page.on('pageerror', lambda e: errs.append(str(e)))
+        page=b.new_page(viewport=vp); errs=[]; page.on('pageerror', lambda e: errs.append(str(e))); page.on('response', lambda r: print('HTTP', r.status, r.url[:80], r.request.post_data[:300] if r.request.post_data else '') if r.status>=400 and 'realtime' not in r.url else None); page.on('console', lambda m: print('CONSOLE', m.text[:200]) if m.type=='error' and 'WebSocket' not in m.text else None)
         page.goto('http://localhost:4173/')
         page.get_by_role('button', name='Create account').first.click(); s=int(time.time()*1000)%10**8
         page.get_by_placeholder('Email').fill(f'w{s}@example.com'); page.get_by_placeholder('Password').fill('password123')

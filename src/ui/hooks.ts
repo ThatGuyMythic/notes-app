@@ -167,11 +167,13 @@ export function useFolderActivity(): Map<string, FolderActivity> | undefined {
   return useLiveQuery(async () => {
     const id = currentUser();
     if (!id) return new Map();
+    // the newest bubbles are enough to rank folders; reading every bubble made the
+    // Folders tab slow and redrew it on every change
     const [folders, notes, versions, entries] = await Promise.all([
       loadViewFolders(db, id),
       db.notes.toArray(),
       db.note_versions.toArray(),
-      db.entries.toArray(),
+      db.entries.orderBy('created_at').reverse().limit(1500).toArray(),
     ]);
     const noteOfVersion = new Map(versions.map((v) => [v.id, v.note_id]));
     const noteById = new Map(notes.map((n) => [n.id, n]));
@@ -204,11 +206,31 @@ export function useFolderActivity(): Map<string, FolderActivity> | undefined {
   }, []);
 }
 
+// Making a date formatter is slow (it dominated redraws of long chats), so make each once.
+const FMT = {
+  time: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }),
+  weekday: new Intl.DateTimeFormat(undefined, { weekday: 'short' }),
+  day: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
+  dayYear: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
+};
+const labelCache = new Map<string, string>();
+let labelDay = '';
+
 export function timeLabel(iso: string) {
-  const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const days = (now.getTime() - d.getTime()) / 86400000;
-  if (days < 6) return d.toLocaleDateString([], { weekday: 'short' });
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  const today = now.toDateString();
+  if (today !== labelDay) {
+    labelCache.clear();
+    labelDay = today;
+  }
+  const hit = labelCache.get(iso);
+  if (hit) return hit;
+  const d = new Date(iso);
+  let out: string;
+  if (d.toDateString() === today) out = FMT.time.format(d);
+  else if ((now.getTime() - d.getTime()) / 86400000 < 6) out = FMT.weekday.format(d);
+  else out = (d.getFullYear() === now.getFullYear() ? FMT.day : FMT.dayYear).format(d);
+  if (labelCache.size > 5000) labelCache.clear();
+  labelCache.set(iso, out);
+  return out;
 }

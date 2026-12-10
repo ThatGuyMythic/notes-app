@@ -17,7 +17,21 @@ export interface SyncStatus {
 type Listener = () => void;
 
 const PAGE = 1000;
-const OVERLAP_MS = 2 * 60 * 1000;
+// Each pull asks again for a little before the last row it saw, in case a slow
+// transaction committed a row stamped earlier. A short window on every pull (a long
+// one made every sync re-download everything changed in the last two minutes), and
+// a wide one now and then to catch anything slower.
+const OVERLAP_MS = 15 * 1000;
+const WIDE_OVERLAP_MS = 5 * 60 * 1000;
+const WIDE_EVERY_MS = 10 * 60 * 1000;
+let lastWide = 0;
+function overlap() {
+  if (Date.now() - lastWide > WIDE_EVERY_MS) {
+    lastWide = Date.now();
+    return WIDE_OVERLAP_MS;
+  }
+  return OVERLAP_MS;
+}
 const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates', 'whiteboards', 'link_folders', 'saved_links', 'entry_edits'];
 
 /** Writes ops locally and queues them for the server, in one local transaction. */
@@ -166,69 +180,130 @@ export class SyncEngine {
 
   /** Copies server changes into the local database. */
   async pull() {
-    const d = this.d;
-    // all tables at once: one round trip instead of eight in a row
+    if (this.backend.pullAll && (await this.pullOnce())) return;
+    // table by table (older servers)
     const results = await Promise.all(PULL_TABLES.map((t) => this.pullTable(t)));
     if (results.includes(false)) return; // local changes appeared mid-pull; next run retries
-    let after = (await getMeta<number>('cursor:deletions')) ?? 0;
-    for (;;) {
-      const dels = await this.backend.pullDeletions(Math.max(0, after - 200), PAGE);
-      const fresh = dels.filter((x) => x.id > after);
-      if (fresh.length === 0) break;
-      const tables = [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox];
-      const ok = await d.transaction('rw', tables, async () => {
-        if ((await d.outbox.count()) > 0) return false;
-        for (const x of fresh) await deleteCascade(d, x.table_name, x.row_id);
-        return true;
-      });
-      if (!ok) return;
-      after = fresh[fresh.length - 1].id;
-      await setMeta('cursor:deletions', after);
-      if (dels.length < PAGE) break;
-    }
-    await this.checkAccess();
-  }
-
-  /**
-   * Shared folders: memberships are re-read whole (they're few), folders this
-   * person can no longer reach are removed here, and when a folder was newly
-   * shared with them everything is pulled again from the start (its rows are
-   * older than the last pull, so the normal "changed since" pull misses them).
-   */
-  private async checkAccess() {
-    const d = this.d;
+    if (!(await this.pullDeletions())) return;
     const ids = await this.backend.rpc<string[] | null>('my_folder_ids');
     if (!Array.isArray(ids)) return;
     const members: Record<string, unknown>[] = [];
     for (let offset = 0; ; offset += PAGE) {
       const rows = await this.backend.pull('folder_members', null, offset, PAGE);
-      members.push(...rows.map(normalizeTimes));
+      members.push(...rows);
       if (rows.length < PAGE) break;
     }
-    const reach = new Set(ids);
-    const known = await getMeta<string[]>('access:folders');
-    const ok = await d.transaction('rw', [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox], async () => {
+    await this.checkAccess(ids, members);
+  }
+
+  /**
+   * Everything in one request. Returns false when the server can't do that
+   * (the caller then pulls table by table).
+   */
+  private async pullOnce(): Promise<boolean> {
+    const since: Record<string, string | null> = {};
+    const back = overlap();
+    for (const t of PULL_TABLES) {
+      const cursor = await getMeta<string>(`cursor:${t}`);
+      since[t] = cursor ? new Date(Date.parse(cursor) - back).toISOString() : null;
+    }
+    const after = (await getMeta<number>('cursor:deletions')) ?? 0;
+    const res = await this.backend.pullAll!(since, Math.max(0, after - 200), 500);
+    if (!res) return false;
+    // everything that fits goes in one local transaction
+    const small = PULL_TABLES.filter((t) => (res.tables[t]?.length ?? 0) > 0 && res.tables[t].length < res.limit);
+    if (small.length) {
+      const d = this.d;
+      const ok = await d.transaction('rw', [...small.map((t) => (d as any)[t]), d.outbox], async () => {
+        if ((await d.outbox.count()) > 0) return false;
+        for (const t of small) await this.putChanged(t, res.tables[t]);
+        return true;
+      });
+      if (!ok) return true; // local changes appeared; next run retries
+      for (const t of small) await this.advanceCursor(t, res.tables[t]);
+    }
+    // a big catch-up: page through those tables the usual way
+    for (const t of PULL_TABLES) {
+      if ((res.tables[t]?.length ?? 0) >= res.limit && !(await this.pullTable(t))) return true;
+    }
+    if (!(await this.applyDeletions(res.deletions, after))) return true;
+    if (res.deletions.length >= 1000 && !(await this.pullDeletions())) return true;
+    await this.checkAccess(res.folder_ids, res.members);
+    return true;
+  }
+
+  private async advanceCursor(t: SyncedTable, rows: Record<string, unknown>[]) {
+    const key = `cursor:${t}`;
+    let max = (await getMeta<string>(key)) ?? null;
+    for (const r of rows) {
+      const at = new Date(Date.parse(String(r.updated_at))).toISOString();
+      if (!max || at > max) max = at;
+    }
+    if (max) await setMeta(key, max);
+  }
+
+  /** Applies logged deletions newer than `after`; false if local changes appeared meanwhile. */
+  private async applyDeletions(dels: { id: number; table_name: string; row_id: string }[], after: number) {
+    const d = this.d;
+    const fresh = dels.filter((x) => x.id > after);
+    if (fresh.length === 0) return true;
+    const tables = [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox];
+    const ok = await d.transaction('rw', tables, async () => {
       if ((await d.outbox.count()) > 0) return false;
-      await d.folder_members.clear();
-      await d.folder_members.bulkPut(members as any);
-      const lost = (await d.folders.toArray()).filter((f) => !reach.has(f.id));
-      for (const f of lost) await deleteCascade(d, 'folders', f.id);
+      for (const x of fresh) await deleteCascade(d, x.table_name, x.row_id);
       return true;
     });
-    if (!ok) return;
-    const gained = known ? ids.some((id) => !known.includes(id)) : false;
-    await setMeta('access:folders', ids);
-    if (gained) {
+    if (ok) await setMeta('cursor:deletions', fresh[fresh.length - 1].id);
+    return ok;
+  }
+
+  private async pullDeletions() {
+    for (;;) {
+      const after = (await getMeta<number>('cursor:deletions')) ?? 0;
+      const dels = await this.backend.pullDeletions(Math.max(0, after - 200), PAGE);
+      if (!(await this.applyDeletions(dels, after))) return false;
+      if (dels.length < PAGE || dels.filter((x) => x.id > after).length === 0) return true;
+    }
+  }
+
+  /**
+   * Shared folders: memberships are refreshed (only rewritten when they changed),
+   * folders this person can no longer reach are removed, and when a folder was newly
+   * shared with them everything is pulled again from the start (its rows are older
+   * than the last pull, so the normal "changed since" pull misses them).
+   */
+  private async checkAccess(ids: string[], rawMembers: Record<string, unknown>[]) {
+    const d = this.d;
+    const members = rawMembers.map(normalizeTimes);
+    const reach = new Set(ids);
+    const known = await getMeta<string[]>('access:folders');
+    const key = (m: Record<string, unknown>) => `${m.folder_id}|${m.user_id}`;
+    const sig = (list: Record<string, unknown>[]) =>
+      JSON.stringify([...list].sort((a, b) => key(a).localeCompare(key(b))).map((m) => [key(m), m.updated_at, m.display_name, m.can_add, m.can_edit, m.can_delete, m.can_invite, m.reminders_opt_out, m.role]));
+    const result = await d.transaction('rw', [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox], async () => {
+      if ((await d.outbox.count()) > 0) return null;
+      if (sig((await d.folder_members.toArray()) as unknown as Record<string, unknown>[]) !== sig(members)) {
+        await d.folder_members.clear();
+        await d.folder_members.bulkPut(members as any);
+      }
+      const local = await d.folders.toArray();
+      for (const f of local) if (!reach.has(f.id)) await deleteCascade(d, 'folders', f.id);
+      // newly reachable folders that aren't here yet (shared with me); my own new folders are already here
+      const here = new Set(local.map((f) => f.id));
+      return ids.some((id) => !here.has(id));
+    });
+    if (result === null) return;
+    if (!known || ids.length !== known.length || ids.some((id) => !known.includes(id))) await setMeta('access:folders', ids);
+    if (result && known) {
       for (const t of PULL_TABLES) await setMeta(`cursor:${t}`, null);
       await Promise.all(PULL_TABLES.map((t) => this.pullTable(t)));
     }
   }
 
-  /** Pulls one table. Returns false if local changes appeared while pulling. */
   private async pullTable(t: SyncedTable): Promise<boolean> {
     const cursorKey = `cursor:${t}`;
     const cursor = await getMeta<string>(cursorKey);
-    const since = cursor ? new Date(Date.parse(cursor) - OVERLAP_MS).toISOString() : null;
+    const since = cursor ? new Date(Date.parse(cursor) - OVERLAP_MS).toISOString() : null; // table-by-table path
     let max = cursor ?? null;
     for (let offset = 0; ; offset += PAGE) {
       const rows = await this.backend.pull(t, since, offset, PAGE);
@@ -249,18 +324,32 @@ export class SyncEngine {
     const d = this.d;
     return d.transaction('rw', [(d as any)[t], d.outbox], async () => {
       if ((await d.outbox.count()) > 0) return false;
-      let out = rows.map(normalizeTimes);
-      // Postgres sends times as "15:00:00"; the app uses "15:00"
-      if (t === 'note_dates') {
-        out = out.map((r) => ({
-          ...r,
-          start_time: typeof r.start_time === 'string' ? r.start_time.slice(0, 5) : r.start_time,
-          end_time: typeof r.end_time === 'string' ? r.end_time.slice(0, 5) : r.end_time,
-        }));
-      }
-      await (d as any)[t].bulkPut(out);
+      await this.putChanged(t, rows);
       return true;
     });
+  }
+
+  /** Writes pulled rows, skipping ones we already have (so screens don't redraw on every sync). */
+  private async putChanged(t: SyncedTable, rows: Record<string, unknown>[]) {
+    const d = this.d;
+    let out = rows.map(normalizeTimes);
+    // Postgres sends times as "15:00:00"; the app uses "15:00"
+    if (t === 'note_dates') {
+      out = out.map((r) => ({
+        ...r,
+        start_time: typeof r.start_time === 'string' ? r.start_time.slice(0, 5) : r.start_time,
+        end_time: typeof r.end_time === 'string' ? r.end_time.slice(0, 5) : r.end_time,
+      }));
+    }
+    const keyOf = t === 'whiteboards' ? 'note_id' : t === 'settings' ? 'user_id' : 'id';
+    const have = await (d as any)[t].bulkGet(out.map((r) => r[keyOf]));
+    const changed = out.filter((r, i) => {
+      const h = have[i] as Record<string, unknown> | undefined;
+      if (!h || h.updated_at !== r.updated_at) return true;
+      for (const k of Object.keys(r)) if (JSON.stringify(h[k]) !== JSON.stringify(r[k])) return true;
+      return false;
+    });
+    if (changed.length) await (d as any)[t].bulkPut(changed);
   }
 }
 

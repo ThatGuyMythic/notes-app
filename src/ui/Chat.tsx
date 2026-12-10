@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   currentUser, deleteDate, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
 } from '../lib/app';
@@ -83,6 +83,18 @@ export function Chat(p: ChatProps) {
   }, [shared, p.folderId, me]) ?? { add: true, edit: true, delete: true };
   const authors = useLiveQuery(async () => (shared ? new Map((await db.profiles.toArray()).map((x) => [x.id, x.display_name || x.username])) : new Map<string, string>()), [shared]);
 
+  // put an earlier text back (it becomes the newest version; nothing is lost)
+  async function restoreVersion(e: Entry, body: string) {
+    if (shared) {
+      const holder = await lockEntry(e.id);
+      if (holder) return toast(holder);
+    }
+    const err = await editTextEntry(e.id, body);
+    if (shared) unlockEntry(e.id);
+    toast(err ?? 'Restored that version.');
+    if (!err) ui.close();
+  }
+
   // editing a bubble in a shared folder holds a lock so two people don't clash
   async function startEditing(e: Entry) {
     if (shared && e.type !== 'media') {
@@ -117,6 +129,20 @@ export function Chat(p: ChatProps) {
     const dates = entries.length ? await db.note_dates.where('entry_id').anyOf(entries.map((e) => e.id)).toArray() : [];
     return { entries, items, replies, mediaRows, dates };
   }, [p.noteId, p.versionId, p.thread]);
+
+  // bubbles only redraw when their own content changes; their buttons call the latest handlers
+  const latest = useRef({ hold: (_e: Entry) => {}, toggle: (_id: string) => {}, done: (_e: Entry, _t: string | null) => {} });
+  latest.current = {
+    hold: (e) => bubbleMenu(e),
+    toggle: (id) => void toggleItem(id),
+    done: async (e, text) => {
+      setEditing(null);
+      if (text === null) return;
+      await report(
+        e.type === 'checklist' ? await editChecklist(e, text) : e.type === 'media' ? await editCaption(e.id, text) : await editTextEntry(e.id, text),
+      );
+    },
+  };
 
   const list: Item[] = [
     ...(data?.entries ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e })),
@@ -173,7 +199,7 @@ export function Chat(p: ChatProps) {
     const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
       ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', disabled: !can.edit, hint: can.edit ? undefined : 'not allowed here', run: () => startEditing(e) }]),
-      ...(e.edited_at && (e.type === 'text' || e.type === 'checklist') ? [{ label: 'See edits', run: () => ui.show(<EditsSheet entry={e} onClose={ui.close} />) }] : []),
+      ...(e.edited_at && (e.type === 'text' || e.type === 'checklist') ? [{ label: 'See edits', run: () => ui.show(<EditsSheet entry={e} canRestore={can.edit} onRestore={(body) => restoreVersion(e, body)} onClose={ui.close} />) }] : []),
       ...ds.map((d) => ({
         label: `Remove date ${describeDate(d, todayStr())}`,
         run: async () => {
@@ -228,19 +254,9 @@ export function Chat(p: ChatProps) {
               dates={datesOf(it.entry.id)}
               selected={mergeId === it.entry.id}
               editing={editing === it.entry.id}
-              onHold={() => bubbleMenu(it.entry)}
-              onToggle={(id) => toggleItem(id)}
-              onDoneEditing={async (text) => {
-                setEditing(null);
-                if (text === null) return;
-                await report(
-                  it.entry.type === 'checklist'
-                    ? await editChecklist(it.entry, text)
-                    : it.entry.type === 'media'
-                      ? await editCaption(it.entry.id, text)
-                      : await editTextEntry(it.entry.id, text),
-                );
-              }}
+              onHold={() => latest.current.hold(it.entry)}
+              onToggle={(id) => latest.current.toggle(id)}
+              onDoneEditing={(text) => latest.current.done(it.entry, text)}
             />
           ) : (
             <ReplyView key={`r${it.reply.id}`} reply={it.reply} onOpen={() => openReply(it.reply)} />
@@ -301,7 +317,14 @@ interface BubbleProps {
   onDoneEditing(text: string | null): void;
 }
 
-function Bubble({ entry, author, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
+const rowsSig = (rows: { id: string; updated_at?: string; status?: string }[]) => rows.map((r) => `${r.id}:${r.updated_at ?? ''}:${r.status ?? ''}`).join(',');
+const Bubble = memo(BubbleView, (a, b) =>
+  a.entry.id === b.entry.id && a.entry.body === b.entry.body && a.entry.side === b.entry.side && a.entry.type === b.entry.type &&
+  a.entry.updated_at === b.entry.updated_at && a.entry.edited_at === b.entry.edited_at &&
+  a.author?.name === b.author?.name && a.selected === b.selected && a.editing === b.editing &&
+  rowsSig(a.items) === rowsSig(b.items) && rowsSig(a.media) === rowsSig(b.media) && rowsSig(a.dates) === rowsSig(b.dates));
+
+function BubbleView({ entry, author, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
   const hold = useHold(onHold);
   const ui = useUi();
   // links show as "#work" while editing and go back to links on save
@@ -481,7 +504,8 @@ function LinkCard({ body }: { body: string }) {
 }
 
 /** Every version of a bubble, newest first, with who wrote each and when. */
-function EditsSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+function EditsSheet({ entry, canRestore, onRestore, onClose }: { entry: Entry; canRestore: boolean; onRestore(body: string): void; onClose: () => void }) {
+  const ui = useUi();
   const live = useLiveQuery(() => db.entries.get(entry.id), [entry.id]) ?? entry;
   const edits = useLiveQuery(() => db.entry_edits.where('entry_id').equals(entry.id).toArray(), [entry.id]) ?? [];
   const names = useLiveQuery(async () => new Map((await db.profiles.toArray()).map((p) => [p.id, p.display_name || p.username])), []) ?? new Map<string, string>();
@@ -497,8 +521,18 @@ function EditsSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
     <Sheet title="Edits" onClose={onClose}>
       <div className="actions scroll edits">
         {versions.length === 1 && <p className="hint">The earlier versions arrive with the next sync.</p>}
+        {versions.length > 1 && <p className="hint">{canRestore ? 'Tap an earlier version to bring it back.' : "You can't edit in this folder, so versions can't be restored here."}</p>}
         {versions.map((v, i) => (
-          <div key={v.key} className={`edit-version${v.current ? ' current' : ''}`}>
+          <div
+            key={v.key}
+            className={`edit-version${v.current ? ' current' : ''}${!v.current && canRestore ? ' restorable' : ''}`}
+            role={!v.current && canRestore ? 'button' : undefined}
+            tabIndex={!v.current && canRestore ? 0 : undefined}
+            onClick={async () => {
+              if (v.current || !canRestore || v.body === live.body) return;
+              if (await ui.confirm('Bring back this version? The current text stays in the history.', 'Restore')) onRestore(v.body);
+            }}
+          >
             <div className="edit-meta">
               <strong>{who(v.by)}</strong> · {timeLabel(v.at)}
               {v.current ? ' · now' : i === versions.length - 1 ? ' · original' : ''}

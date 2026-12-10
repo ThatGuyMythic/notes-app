@@ -2,6 +2,7 @@
 // first; the sync layer copies changes to and from Supabase.
 import Dexie, { type Table } from 'dexie';
 import type { UndoRecord } from './undo';
+import { linkedIds } from '../shared/links';
 import type { EntryEdit, LinkFolder, SavedLink, Whiteboard, NoteDate, Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
@@ -103,6 +104,22 @@ export class LocalDb extends Dexie {
     this.version(4).stores({ note_dates: 'id, version_id, entry_id, start_date' });
     this.version(5).stores({ whiteboards: 'note_id, updated_at', link_folders: 'id, parent_id', saved_links: 'id, link_folder_id' });
     this.version(6).stores({ entry_edits: 'id, entry_id' });
+    // the notes each bubble links to, indexed, so "Linked from" doesn't read every bubble
+    this.version(7)
+      .stores({ entries: 'id, version_id, created_at, *note_links' })
+      .upgrade((tx) =>
+        tx.table('entries').toCollection().modify((e: { body: string; note_links?: string[] }) => {
+          e.note_links = linkedIds(e.body ?? '', 'n');
+        }),
+      );
+    this.entries.hook('creating', (_k, obj) => {
+      (obj as Entry & { note_links?: string[] }).note_links = linkedIds(obj.body ?? '', 'n');
+    });
+    // (a put replaces the whole row, so always say what the links are now)
+    this.entries.hook('updating', (mods, _k, obj) => {
+      const body = 'body' in mods ? String((mods as { body?: string }).body ?? '') : obj.body ?? '';
+      return { note_links: linkedIds(body, 'n') };
+    });
   }
 }
 

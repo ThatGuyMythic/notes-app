@@ -236,6 +236,7 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - **Edit history** (owner's request): every earlier text of a bubble is kept (`entry_edits`), and
   "See edits" in an edited bubble's hold menu shows every version, who wrote it and when. When two
   edits clash (one made offline), the newest is shown and the other is in the history.
+- Tap an earlier version in "See edits" to bring it back (the text it replaces stays in the history).
 - **Deleted messages**: when someone else deletes a message you wrote, the next time you open the
   app it says who ("Sam deleted 2 of your messages") — not which message. It isn't pushed.
 - In shared folders a note title may match a folder name (the database only checks titles within
@@ -243,4 +244,17 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - Notifications: friend requests, invites, someone joining or leaving.
 - **Look**: Kitt name and logo (the owner's raccoon art, "TGM" removed from the hat); folders show as folder icons with names underneath, 5 across on a phone; saved links show a 🔗; glossy buttons, frosted bars, spring animations; folder icons are
   glossy tiles with a pattern of their own; folders and sticky notes take any color.
+
+## Speed (owner's report: sending and loading felt slow)
+
+- Sync pulls everything in one request (`sync_pull`) instead of seventeen, and only writes rows
+  that actually changed (re-writing unchanged rows redrew every screen on each sync). The
+  "ask again a bit before the last change" window is 15 seconds, with a 5-minute one every
+  10 minutes, instead of 2 minutes every time.
+- Other devices hear about changes through Supabase Realtime (part of the Supabase plan) and sync
+  within a second or two; the 30-second check stays as a backup.
+- "Linked from" uses an index instead of reading every bubble; the Folders tab ranks folders from
+  the newest 1,500 bubbles; bubbles only redraw when they change; time labels are cached.
+- Measured on a slowed-down phone profile with 4,500 bubbles: sending in a note went from about
+  2.5 s to under 1 s.
 

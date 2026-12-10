@@ -743,3 +743,6 @@ label.setting-row { display: block; padding: 6px 0; }
 .folder-icon .avatar-badge { right: -6px; bottom: -5px; padding: 4px; }
 .link-list .folder-grid { padding-bottom: 6px; }
 .link-emoji { font-size: 24px; width: 40px; text-align: center; flex: none; line-height: 40px; }
+.edit-version.restorable { cursor: pointer; transition: transform 0.3s var(--spring), background-color 0.2s; }
+.edit-version.restorable:hover { background: color-mix(in srgb, var(--line) 60%, var(--bg)); }
+.edit-version.restorable:active { transform: scale(0.98); }

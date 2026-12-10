@@ -83,7 +83,14 @@ with sync_playwright() as p:
     sync(A); A.wait_for_timeout(500)
     A.locator('.bubble', has_text='book flights + hotel + car').click(button='right'); A.wait_for_timeout(300); A.locator('.sheet button', has_text='See edits').click(); A.wait_for_timeout(800)
     print('A sees versions:', [t.replace('\n', ' | ') for t in A.locator('.edit-version').all_inner_texts()])
-    A.screenshot(path=f'/tmp/s7_edits_{SIZE}.png'); A.keyboard.press('Escape'); A.wait_for_timeout(300)
+    A.screenshot(path=f'/tmp/s7_edits_{SIZE}.png')
+    # restore the original, then put the newest back so the rest of the test is unchanged
+    A.locator('.edit-version', has_text='original').click(); A.wait_for_timeout(300); A.locator('.sheet button', has_text='Restore').click(); A.wait_for_timeout(1500)
+    print('restored:', psql(f"select body from public.entries e join public.profiles p on p.id=e.author_id where p.username='amy{s}' and body like 'book flights%'"))
+    A.locator('.bubble', has_text='book flights').first.click(button='right'); A.wait_for_timeout(300); A.locator('.sheet button', has_text='See edits').click(); A.wait_for_timeout(600)
+    A.locator('.edit-version', has_text='book flights + hotel + car').first.click(); A.wait_for_timeout(300); A.locator('.sheet button', has_text='Restore').click(); A.wait_for_timeout(1500)
+    print('restored back:', psql(f"select body from public.entries e join public.profiles p on p.id=e.author_id where p.username='amy{s}' and body like 'book flights%'"), '| history now:', psql(f"select count(*) from public.entry_edits x join public.entries e on e.id=x.entry_id join public.profiles p on p.id=e.author_id where p.username='amy{s}'"))
+    sync(B)
     # B deletes A's bubble; A is told who when opening the app
     B.locator('.bubble', has_text='book flights + hotel + car').click(button='right'); B.wait_for_timeout(300); B.locator('.sheet button', has_text='Delete').click(); B.wait_for_timeout(300); B.locator('.sheet button.danger').last.click(); B.wait_for_timeout(2000)
     A.reload(); A.wait_for_selector('.composer textarea'); A.wait_for_timeout(3500)

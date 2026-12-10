@@ -65,9 +65,15 @@ export async function startSession(id: string) {
   userId = id;
   sync.kick(0);
   media.kick(1000);
+  // other devices' changes arrive within a second or two instead of on the 30-second check
+  stopRemote?.();
+  stopRemote = backend.onRemoteChange?.(() => sync.kick(400)) ?? null;
 }
+let stopRemote: (() => void) | null = null;
 
 export async function endSession() {
+  stopRemote?.();
+  stopRemote = null;
   userId = null;
   await clearLocal();
 }

@@ -868,8 +868,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
 function Backlinks({ noteId, folders }: { noteId: string; folders: Folder[] }) {
   const ui = useUi();
   const from = useLiveQuery(async () => {
-    const needle = `⟦n:${noteId}|`;
-    const entries = await db.entries.filter((e) => e.body.includes(needle)).toArray();
+    const entries = await db.entries.where('note_links').equals(noteId).toArray();
     const versions = await db.note_versions.bulkGet([...new Set(entries.map((e) => e.version_id))]);
     const notes = await db.notes.bulkGet([...new Set(versions.filter(Boolean).map((v) => v!.note_id))]);
     return notes.filter((n): n is Note => !!n && n.id !== noteId);

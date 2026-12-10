@@ -19,6 +19,15 @@ export interface Deletion {
   row_id: string;
 }
 
+/** Everything changed since the given cursors, in one request. */
+export interface PullAll {
+  tables: Record<string, Record<string, unknown>[]>;
+  limit: number;
+  deletions: Deletion[];
+  folder_ids: string[];
+  members: Record<string, unknown>[];
+}
+
 export interface Backend {
   readonly configured: boolean;
   currentUserId(): Promise<string | null>;
@@ -47,6 +56,10 @@ export interface Backend {
   notifications(limit: number): Promise<AppNotification[]>;
   unreadCount(): Promise<number>;
   markRead(ids: string[] | 'all'): Promise<void>;
+  /** One-request pull (absent on old servers: the app then pulls table by table). */
+  pullAll?(since: Record<string, string | null>, afterDeletion: number, limit: number): Promise<PullAll | null>;
+  /** Calls `cb` when the server announces a change this person can see; returns a stop function. */
+  onRemoteChange?(cb: () => void): () => void;
   /** Calls a server function (friends, sharing, edit locks). */
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
 }
@@ -194,6 +207,42 @@ class SupabaseBackend implements Backend {
     if (ids !== 'all') q = q.in('id', ids);
     const { error } = await q;
     if (error) throw classify(error);
+  }
+
+  private noPullAll = false;
+  async pullAll(since: Record<string, string | null>, afterDeletion: number, limit: number) {
+    if (this.noPullAll) return null;
+    const { data, error } = await this.client.rpc('sync_pull', { p_since: since, p_after_deletion: afterDeletion, p_limit: limit });
+    if (error) {
+      // the server doesn't have it yet: fall back for this session
+      if (error.code === 'PGRST202' || /sync_pull/.test(error.message ?? '')) {
+        this.noPullAll = true;
+        return null;
+      }
+      throw classify(error);
+    }
+    return data as PullAll;
+  }
+
+  onRemoteChange(cb: () => void) {
+    if (!this.sb) return () => {};
+    const tables = ['folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates',
+      'whiteboards', 'entry_edits', 'sync_deletions', 'notifications', 'settings', 'link_folders', 'saved_links'];
+    let ch = this.sb.channel('changes');
+    for (const table of tables) {
+      for (const event of ['INSERT', 'UPDATE'] as const) {
+        ch = ch.on('postgres_changes' as never, { event, schema: 'public', table } as never, () => cb());
+      }
+    }
+    ch.subscribe();
+    // keep the realtime connection signed in as this person
+    const sub = this.sb.auth.onAuthStateChange((_e, session) => {
+      if (session?.access_token) void this.sb!.realtime.setAuth(session.access_token);
+    });
+    return () => {
+      sub.data.subscription.unsubscribe();
+      void this.sb!.removeChannel(ch);
+    };
   }
 
   async rpc<T = unknown>(fn: string, args?: Record<string, unknown>) {
