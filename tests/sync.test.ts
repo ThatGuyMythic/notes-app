@@ -33,6 +33,9 @@ class FakeBackend implements Backend {
   async notifications() { return []; }
   async unreadCount() { return 0; }
   async markRead() {}
+  async resetPassword() {}
+  async setPassword() {}
+  onPasswordRecovery() { return () => {}; }
   folderIds: string[] | null = null;
   async rpc(fn: string) { return (fn === 'my_folder_ids' ? this.folderIds : null) as any; }
   async applyBatch(ops: Op[]) {

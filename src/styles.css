@@ -773,3 +773,4 @@ label.setting-row { display: block; padding: 6px 0; }
 .install-banner { display: flex; align-items: center; gap: 10px; margin: 8px 10px 0; padding: 8px 8px 8px 10px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-1), inset 0 0 0 0.5px var(--line); font-size: 13.5px; animation: item-in-up 0.36s var(--ease) both; }
 .install-banner img { border-radius: 8px; }
 .install-banner span { flex: 1; }
+.link-btn { background: none; border: 0; color: var(--accent-ink, var(--accent)); font: inherit; font-size: 14px; padding: 4px; align-self: center; cursor: pointer; }

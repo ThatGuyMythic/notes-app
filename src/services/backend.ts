@@ -35,6 +35,12 @@ export interface Backend {
   signIn(email: string, password: string): Promise<void>;
   signUp(email: string, password: string, username: string, displayName: string): Promise<{ needsConfirmation: boolean }>;
   signOut(): Promise<void>;
+  /** Emails a link for setting a new password (it comes back to this app). */
+  resetPassword(email: string): Promise<void>;
+  /** Sets a new password for the signed-in person. */
+  setPassword(password: string): Promise<void>;
+  /** Called when someone arrives from a "set a new password" email link. */
+  onPasswordRecovery(cb: () => void): () => void;
   usernameAvailable(username: string): Promise<boolean>;
   /** Applies one message's ops atomically. */
   applyBatch(ops: Op[]): Promise<void>;
@@ -135,6 +141,24 @@ class SupabaseBackend implements Backend {
     });
     if (error) throw new BackendError(error.message, 'rejected');
     return { needsConfirmation: !data.session };
+  }
+
+  async resetPassword(email: string) {
+    const { error } = await this.client.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/?reset=1` });
+    if (error) throw new BackendError(error.message, 'rejected');
+  }
+
+  async setPassword(password: string) {
+    const { error } = await this.client.auth.updateUser({ password });
+    if (error) throw new BackendError(error.message, 'rejected');
+  }
+
+  onPasswordRecovery(cb: () => void) {
+    if (!this.sb) return () => {};
+    const { data } = this.sb.auth.onAuthStateChange((e) => {
+      if (e === 'PASSWORD_RECOVERY') cb();
+    });
+    return () => data.subscription.unsubscribe();
   }
 
   async signOut() {

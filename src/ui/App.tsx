@@ -4,9 +4,15 @@ import { requestPersistence } from '../lib/db';
 import { Shell } from './Shell';
 import { UiProvider } from './ui';
 
+// arrived from a "set a new password" email link (read before the sign-in library tidies the address)
+const ARRIVED_TO_RESET =
+  typeof location !== 'undefined' && (/type=recovery/.test(location.hash) || new URLSearchParams(location.search).has('reset'));
+
 export function App() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  const [resetting, setResetting] = useState(ARRIVED_TO_RESET);
+  useEffect(() => backend.onPasswordRecovery(() => setResetting(true)), []);
 
   useEffect(() => {
     let alive = true;
@@ -33,10 +39,46 @@ export function App() {
   if (!backend.configured) return <NotConfigured />;
   if (!ready) return <div className="splash" />;
   if (!user) return <AuthScreen />;
+  if (resetting) return <NewPasswordScreen onDone={() => { setResetting(false); history.replaceState(null, '', '/'); }} />;
   return (
     <UiProvider initial={{ name: 'home' }}>
       <Shell />
     </UiProvider>
+  );
+}
+
+/** After a "set a new password" link: choose the new password. */
+export function NewPasswordScreen({ onDone, title = 'Set a new password' }: { onDone(): void; title?: string }) {
+  const [pw, setPw] = useState('');
+  const [again, setAgain] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="auth"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (pw.length < 8) return setMsg('Use at least 8 characters.');
+        if (pw !== again) return setMsg('The two passwords don’t match.');
+        setBusy(true);
+        try {
+          await backend.setPassword(pw);
+          onDone();
+        } catch (err) {
+          setMsg((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <img className="auth-logo" src="/icon.svg" alt="" width="88" height="88" />
+      <h1>{title}</h1>
+      <input className="field" type="password" autoComplete="new-password" placeholder="New password" value={pw} onChange={(e) => setPw(e.target.value)} required />
+      <input className="field" type="password" autoComplete="new-password" placeholder="New password again" value={again} onChange={(e) => setAgain(e.target.value)} required />
+      <button className="btn primary wide" disabled={busy}>{busy ? '…' : 'Save password'}</button>
+      <button type="button" className="btn wide" onClick={onDone}>Not now</button>
+      {msg && <p className="auth-msg">{msg}</p>}
+    </form>
   );
 }
 
@@ -173,6 +215,26 @@ function AuthScreen() {
         </>
       )}
       <button className="btn primary wide" disabled={busy}>{busy ? '…' : mode === 'in' ? 'Sign in' : 'Create account'}</button>
+      {mode === 'in' && (
+        <button
+          type="button"
+          className="link-btn"
+          onClick={async () => {
+            if (!email.trim()) return setMsg('Type your email above first, then tap “Forgot password?” again.');
+            setBusy(true);
+            try {
+              await backend.resetPassword(email.trim());
+              setMsg(`If ${email.trim()} has a Kitt account, an email with a link to set a new password is on its way. Check spam too.`);
+            } catch (err) {
+              setMsg((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Forgot password?
+        </button>
+      )}
       {msg && <p className="auth-msg">{msg}</p>}
     </form>
   );

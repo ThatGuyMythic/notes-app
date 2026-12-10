@@ -23,7 +23,7 @@ import { PinChips } from './Pins';
 import { WhiteboardScreen } from './Whiteboard';
 import { openSavedLink } from './Links';
 import { BellButton, NotificationSettings } from './Notifications';
-import { type SheetAction, useUi } from './ui';
+import { type SheetAction, useUi, Sheet } from './ui';
 
 // ---------------------------------------------------------------------------
 // shared bits
@@ -930,6 +930,37 @@ function Backlinks({ noteId, folders }: { noteId: string; folders: Folder[] }) {
 
 const ACCENTS = ['#5aa9e6', '#4f8ef7', '#3bb39e', '#8f7ae6', '#e07aa3', '#e59a4f'];
 
+function ChangePassword({ onDone }: { onDone(): void }) {
+  const [pw, setPw] = useState('');
+  const [again, setAgain] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <form
+      className="sheet-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (pw.length < 8) return setMsg('Use at least 8 characters.');
+        if (pw !== again) return setMsg('The two passwords don’t match.');
+        try {
+          await backend.setPassword(pw);
+          toast('Password changed.');
+          onDone();
+        } catch (err) {
+          setMsg((err as Error).message);
+        }
+      }}
+    >
+      <input className="field" type="password" autoComplete="new-password" placeholder="New password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />
+      <input className="field" type="password" autoComplete="new-password" placeholder="New password again" value={again} onChange={(e) => setAgain(e.target.value)} />
+      {msg && <p className="hint">{msg}</p>}
+      <div className="row-buttons">
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+        <button className="btn primary">Save</button>
+      </div>
+    </form>
+  );
+}
+
 /** Install Kitt as an app (or how to, on iPhone). */
 function InstallSection() {
   const available = useSyncExternalStore(subscribeInstall, canInstall);
@@ -1025,6 +1056,18 @@ export function SettingsScreen() {
           <h4>Account</h4>
           <p className="setting-row">{profile ? <>Signed in as <b>@{profile.username}</b> ({profile.display_name})</> : 'Signed in'}</p>
           <div className="row-buttons left">
+            <button
+              className="btn"
+              onClick={() =>
+                ui.show(
+                  <Sheet title="Change password" onClose={ui.close}>
+                    <ChangePassword onDone={ui.close} />
+                  </Sheet>,
+                )
+              }
+            >
+              Change password
+            </button>
             <button
               className="btn danger"
               onClick={async () => {

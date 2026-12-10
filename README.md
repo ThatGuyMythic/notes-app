@@ -265,6 +265,8 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - The confirmation link comes back to the app's own address. In Supabase → Authentication → URL
   Configuration, the Site URL must be the app's address (it was left at `http://localhost:3000`,
   so tapped links landed on a "not found" page), and the app's address must be in Redirect URLs.
+- "Forgot password?" on the sign-in screen emails a link that comes back to Kitt's "Set a new
+  password" screen; Settings → Account has "Change password".
 - After creating an account the app waits on a "Check your email" screen and signs in by itself once
   the link has been tapped anywhere. A link that was already used says so and suggests signing in.
 
