@@ -172,7 +172,7 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
   to R2 was discussed for stage 7; it isn't in the spec, so it waits for the owner's OK.
   "Back up now" covers one person's own data.
 - Keep-alive: the app's own Cloudflare Worker (`worker/index.js`, set up by `wrangler.jsonc`) calls
-  `keep_alive()` with the public key every day at 14:17 UTC. (The separate `notes-keepalive` Worker
+  `keep_alive()` with the public key twice a day (14:17 and 01:47 UTC). (The separate `notes-keepalive` Worker
   is no longer needed; it had ended up serving the app instead of the ping.)
 
 ## Stage 4 notes and decisions

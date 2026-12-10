@@ -8,6 +8,6 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
-  // every day at 14:17 UTC (8:17 AM Chicago in winter)
-  "triggers": { "crons": ["17 14 * * *"] }
+  // twice a day: 14:17 UTC (8:17 AM Chicago in winter) and 01:47 UTC (7:47 PM Chicago)
+  "triggers": { "crons": ["17 14 * * *", "47 1 * * *"] }
 }
