@@ -64,6 +64,28 @@ export default defineConfig({
         // in these (they can't follow the in-app theme), so they're dark rather than white
         background_color: '#15171a',
         theme_color: '#15171a',
+        id: '/',
+        // a share or a shortcut opens the Kitt window that's already open
+        launch_handler: { client_mode: ['focus-existing', 'auto'] },
+        categories: ['productivity'],
+        // Android: "Share → Kitt" from other apps (quick capture)
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: { title: 'title', text: 'text', url: 'url', files: [{ name: 'files', accept: ['image/*', 'video/*'] }] },
+        },
+        // long-press the app icon
+        shortcuts: [
+          { name: 'Quick note', short_name: 'Note', url: '/?capture=1', icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+          { name: 'Calendar', url: '/?open=%7B%22name%22%3A%22calendar%22%7D', icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+          { name: 'Folders', url: '/?open=%7B%22name%22%3A%22folders%22%7D', icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+        ],
+        screenshots: [
+          { src: 'screenshots/phone-1.png', sizes: '1080x2160', type: 'image/png', form_factor: 'narrow', label: 'Chat-style notes' },
+          { src: 'screenshots/phone-2.png', sizes: '1080x2160', type: 'image/png', form_factor: 'narrow', label: 'Folders' },
+          { src: 'screenshots/wide-1.png', sizes: '1920x1080', type: 'image/png', form_factor: 'wide', label: 'Kitt on a computer' },
+        ],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

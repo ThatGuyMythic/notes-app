@@ -1,15 +1,16 @@
 # Kitt — chat-style personal notes app
 
-Stages 1–7 of 10: accounts, row-level security, nested folders, notes, central notes,
+Stages 1–8 of 10: accounts, row-level security, nested folders, notes, central notes,
 bubbles, checklists, the home chat and composer, hold menus, side flip,
 offline-first storage with a sync queue, offline search, basic theming (1);
 photos and videos (2); pins, undo, export and backups (3); note versions (4);
 dates, calendar, inline links, reminders and web push (5); whiteboards and the Links tab (6);
-friends and shared folders (7).
+friends and shared folders (7); quick capture, link previews and install polish (8).
 
 Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
-7 friends and shared folders (plus a weekly full-database backup to R2) · 8 quick capture,
-link previews, install polish · 9 texting number · 10 visual revamp (added by the owner).
+7 friends and shared folders · 8 quick capture, link previews, install polish · 9 texting
+number · 10 final check: a checklist of everything to test, plus any visual changes (added by
+the owner).
 
 The spec lives with the owner; this repo follows its stage plan.
 
@@ -266,4 +267,22 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
   so tapped links landed on a "not found" page), and the app's address must be in Redirect URLs.
 - After creating an account the app waits on a "Check your email" screen and signs in by itself once
   the link has been tapped anywhere. A link that was already used says so and suggests signing in.
+
+## Stage 8 notes and decisions
+
+- **Quick capture**: on Android, "Share → Kitt" from any app (text, links, photos, videos) opens
+  Kitt's home chat with it already in the typing box: send it as it is, or start the first line
+  with `#folder` or `folder *note` like any message. Long-press the app icon for "Quick note",
+  "Calendar" and "Folders". (iPhone has no share-to-web-app, so this is Android only.)
+- **Link previews**: the `preview` Edge Function reads a page's title, description and picture
+  (server-side, so it works for sites that block browsers), caches it for a week, and refuses
+  private/local addresses. Previews show under the first web address in a bubble and on shared
+  link bubbles; web addresses in bubbles are tappable. The cache is readable only by the function,
+  so nobody can see which addresses others previewed. Costs nothing extra (Edge Function calls
+  are within the free plan).
+- **Install polish**: an Install button in Settings (and a one-time banner on the home screen) where
+  the browser offers it, install screenshots, app shortcuts, and opening the already-open window
+  for shares and shortcuts.
+- The Folders tab shows folders as icons in a grid (owner's request), not the spec's list with
+  previews and times.
 

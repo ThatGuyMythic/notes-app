@@ -3,6 +3,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { UndoRecord } from './undo';
 import { linkedIds } from '../shared/links';
+import type { LinkPreview } from '../services/previews';
 import type { EntryEdit, LinkFolder, SavedLink, Whiteboard, NoteDate, Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
@@ -61,6 +62,7 @@ export interface Meta {
 export class LocalDb extends Dexie {
   profiles!: Table<Profile, string>;
   entry_edits!: Table<EntryEdit, string>;
+  link_previews!: Table<LinkPreview, string>;
   folders!: Table<Folder, string>;
   folder_members!: Table<FolderMember, [string, string]>;
   notes!: Table<Note, string>;
@@ -112,6 +114,8 @@ export class LocalDb extends Dexie {
           e.note_links = linkedIds(e.body ?? '', 'n');
         }),
       );
+    // link previews seen on this device (not synced; fetched again after a week)
+    this.version(8).stores({ link_previews: 'url' });
     this.entries.hook('creating', (_k, obj) => {
       (obj as Entry & { note_links?: string[] }).note_links = linkedIds(obj.body ?? '', 'n');
     });

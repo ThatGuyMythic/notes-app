@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useRef, useState } from 'react';
+import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
@@ -11,6 +11,7 @@ import { folderPath, versionPosition } from '../shared/resolver';
 import type { Folder, Note, SavedLink } from '../shared/types';
 import type { ViewFolder } from '../lib/folders';
 import { MembersSheet, ShareSheet } from './Friends';
+import { canInstall, install, isInstalled, isIphone, subscribeInstall } from '../lib/install';
 import { FolderTile } from './FolderTile';
 import { leaveFolder } from '../lib/sharing';
 import { Chat } from './Chat';
@@ -416,6 +417,7 @@ export function HomeScreen() {
         <NavButton />
       </header>
       <PinChips folders={folders ?? []} onSearch={setQ} />
+      <InstallBanner />
       {q.trim() ? (
         <SearchPanel term={q} folders={folders ?? []} />
       ) : !folders || !main ? (
@@ -431,6 +433,35 @@ export function HomeScreen() {
           empty={<HomeHelp />}
         />
       )}
+    </div>
+  );
+}
+
+/** Once, in a browser that can install Kitt: offer it (dismissing hides it for good). */
+function InstallBanner() {
+  const available = useSyncExternalStore(subscribeInstall, canInstall);
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem('installBanner') === 'no';
+    } catch {
+      return false;
+    }
+  });
+  if (!available || hidden || isInstalled()) return null;
+  const hide = () => {
+    setHidden(true);
+    try {
+      localStorage.setItem('installBanner', 'no');
+    } catch {
+      /* fine */
+    }
+  };
+  return (
+    <div className="install-banner" role="status">
+      <img src="/icon-192.png" alt="" width="32" height="32" />
+      <span>Install Kitt for offline use and sharing from other apps.</span>
+      <button className="btn primary small" onClick={() => void install().then(hide)}>Install</button>
+      <button className="icon-btn small" aria-label="Not now" onClick={hide}>×</button>
     </div>
   );
 }
@@ -899,6 +930,27 @@ function Backlinks({ noteId, folders }: { noteId: string; folders: Folder[] }) {
 
 const ACCENTS = ['#5aa9e6', '#4f8ef7', '#3bb39e', '#8f7ae6', '#e07aa3', '#e59a4f'];
 
+/** Install Kitt as an app (or how to, on iPhone). */
+function InstallSection() {
+  const available = useSyncExternalStore(subscribeInstall, canInstall);
+  if (isInstalled()) return null;
+  return (
+    <section>
+      <h4>Install Kitt</h4>
+      {available ? (
+        <>
+          <p className="muted small">Kitt opens like a normal app, works offline, and shows up in your share menu.</p>
+          <button className="btn primary" onClick={() => void install()}>Install</button>
+        </>
+      ) : isIphone() ? (
+        <p className="muted small">In Safari, tap Share, then “Add to Home Screen”. Kitt then opens like an app and can send reminders.</p>
+      ) : (
+        <p className="muted small">Use your browser's menu: “Install app” or “Add to Home screen”.</p>
+      )}
+    </section>
+  );
+}
+
 export function SettingsScreen() {
   const ui = useUi();
   const prefs = usePrefs();
@@ -918,6 +970,7 @@ export function SettingsScreen() {
     <div className="screen">
       <header className="top"><h1>Settings</h1><NavButton /></header>
       <div className="settings">
+        <InstallSection />
         <section>
           <h4>Appearance</h4>
           <div className="seg">

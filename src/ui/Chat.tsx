@@ -17,6 +17,7 @@ import { Sheet, useUi } from './ui';
 import { permIn, type ViewFolder } from '../lib/folders';
 import { lockEntry, unlockEntry } from '../lib/sharing';
 import { personColor } from './Friends';
+import { firstUrl, Linkified, PreviewCard, usePreview } from './Preview';
 
 export interface ChatProps {
   mode: Ctx['mode'];
@@ -380,7 +381,10 @@ function BubbleView({ entry, author, items, media: mediaRows, dates, selected, e
         ) : entry.type === 'link' ? (
           <LinkCard body={entry.body} />
         ) : entry.body ? (
-          <div className="text"><RichText body={entry.body} /></div>
+          <>
+            <div className="text"><RichText body={entry.body} /></div>
+            {entry.type === 'text' && !editing && firstUrl(entry.body) && <PreviewCard url={firstUrl(entry.body)!} />}
+          </>
         ) : null}
         {!editing && chipDates.length > 0 && (
           <div className="date-chips">
@@ -430,11 +434,11 @@ export function RichText({ body }: { body: string }) {
       notes: new Map(notes.filter(Boolean).map((x) => [x!.id, x!])),
     };
   }, [body]);
-  if (!hasLinks(body)) return <>{body}</>;
+  if (!hasLinks(body)) return <Linkified text={body} />;
   return (
     <>
       {segments(body).map((sg, i) => {
-        if ('text' in sg) return <span key={i}>{sg.text}</span>;
+        if ('text' in sg) return <span key={i}><Linkified text={sg.text} /></span>;
         if (sg.kind === 'd') {
           return (
             <button key={i} className="link-chip date" onClick={(e) => { e.stopPropagation(); ui.push({ name: 'calendar', day: sg.target }); }}>
@@ -477,6 +481,7 @@ export function parseLinkBody(body: string): { url: string; title: string } | nu
 function LinkCard({ body }: { body: string }) {
   const ui = useUi();
   const l = parseLinkBody(body);
+  const preview = usePreview(l?.url ?? null);
   if (!l) return <div className="text">{body}</div>;
   let host = l.url;
   try {
@@ -484,17 +489,21 @@ function LinkCard({ body }: { body: string }) {
   } catch {
     /* keep */
   }
+  const open = () => {
+    const embed = embedUrl(l.url);
+    if (embed) ui.show(<Sheet title={l.title} onClose={ui.close}><iframe className="link-frame sheet-frame" src={embed} title={l.title} /></Sheet>);
+    else window.open(l.url, '_blank', 'noopener');
+  };
+  if (preview) return <PreviewCard url={l.url} onOpen={open} />;
   return (
     <button
       className="link-card"
       onClick={(e) => {
         e.stopPropagation();
-        const embed = embedUrl(l.url);
-        if (embed) ui.show(<Sheet title={l.title} onClose={ui.close}><iframe className="link-frame sheet-frame" src={embed} title={l.title} /></Sheet>);
-        else window.open(l.url, '_blank', 'noopener');
+        open();
       }}
     >
-      <span className="link-card-icon"><Icon name="links" size={18} /></span>
+      <span className="link-card-icon" aria-hidden="true">🔗</span>
       <span className="link-card-main">
         <span className="link-card-title">{l.title}</span>
         <span className="link-card-host">{host}</span>

@@ -1,6 +1,7 @@
 // The bell (unread count), the notification list, and the Notifications part of Settings.
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { savePrefs, toast } from '../lib/app';
+import { deliverCapture, readShare } from '../lib/capture';
 import { backend, type AppNotification } from '../services/backend';
 import { isIos, isStandalone, pushState, sendTestPush, turnOffPush, turnOnPush, type PushState } from '../services/push';
 import { DEFAULT_NOTIFY, notifyPrefs } from '../shared/reminders';
@@ -103,6 +104,20 @@ export function useOpenFromNotifications() {
   );
   useEffect(() => {
     const q = new URLSearchParams(location.search);
+    // quick capture: from the share sheet, or the "Quick note" shortcut
+    const share = q.get('share');
+    if (share || q.has('capture')) {
+      history.replaceState(null, '', location.pathname);
+      ui.reset({ name: 'home' });
+      if (share) {
+        void readShare(share).then((c) => {
+          if (c && (c.text || c.files.length)) {
+            deliverCapture(c);
+            toast('Shared to Kitt. Send it here, or start the first line with #folder or folder *note.');
+          }
+        });
+      } else deliverCapture({ text: '', files: [] });
+    }
     const raw = q.get('open');
     if (raw) {
       try {

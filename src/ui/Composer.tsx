@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { onCapture } from '../lib/capture';
 import { db } from '../lib/db';
 import { describeDate, fmtTime, parseDateText, parseYmd, resolveDate, type DateValue } from '../shared/dates';
 import type { LinkDraft } from '../shared/links';
@@ -63,7 +64,18 @@ export function Composer(p: ComposerProps) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  function addFiles(list: FileList | null) {
+  // quick capture (shared from another app, or the Quick note shortcut) lands here
+  useEffect(() => {
+    if (p.mode !== 'home') return;
+    return onCapture((c) => {
+      if (c.text) setText((cur) => (cur ? `${cur}\n${c.text}` : c.text));
+      if (c.files.length) addFiles(c.files);
+      setTimeout(() => ta.current?.focus(), 50);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.mode]);
+
+  function addFiles(list: FileList | File[] | null) {
     if (!list) return;
     const limit = p.uploadLimitMb * 1024 * 1024;
     const ok: Picked[] = [];
