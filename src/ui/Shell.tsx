@@ -66,7 +66,7 @@ export function Shell() {
       {r.name === 'home' && <HomeScreen />}
       {r.name === 'folders' && <FoldersTab />}
       {r.name === 'folder' && <FolderScreen key={r.id} id={r.id} mode={r.mode} />}
-      {r.name === 'note' && <NoteScreen key={r.id} id={r.id} />}
+      {r.name === 'note' && <NoteScreen key={r.id} id={r.id} version={r.version} />}
       {r.name === 'settings' && <SettingsScreen />}
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
       </div>

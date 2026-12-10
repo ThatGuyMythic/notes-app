@@ -44,7 +44,9 @@ export interface StoredBlob {
 /** Background work for one media item. */
 export interface MediaJob {
   media_id: string;
-  stage: 'process' | 'upload' | 'regenerate';
+  stage: 'process' | 'upload' | 'regenerate' | 'copy';
+  /** copy: the media row whose stored files this row gets copies of */
+  from?: string;
   attempts: number;
   nextAt: number;
   error?: string;

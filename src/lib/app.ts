@@ -10,6 +10,7 @@ import { commit, SyncEngine } from './sync';
 import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
+import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
 
 export const sync = new SyncEngine(db, backend);
@@ -295,6 +296,24 @@ export async function moveNote(id: string, folderId: string) {
   const problem = noteTitleProblem(n.title!, folderId, folders, notes, id);
   if (problem) return problem + '.';
   return run([{ t: 'notes', op: 'update', row: { id, folder_id: folderId } }]);
+}
+
+/** New version of a note: blank, or a copy of the version on screen (photos and videos included). */
+export async function newVersion(noteId: string, copyFrom: string | null): Promise<string | { versionId: string }> {
+  const plan = await newVersionOps(db, noteId, { copyFrom, userId: env().userId });
+  if (typeof plan === 'string') return plan;
+  await commit(db, plan.ops, uuid());
+  sync.kick();
+  await media.addCopies(plan.mediaCopies);
+  return { versionId: plan.versionId };
+}
+
+export async function deleteVersion(versionId: string) {
+  const ops = await deleteVersionOps(db, versionId);
+  if (typeof ops === 'string') return ops;
+  await run(ops);
+  media.markDirty();
+  return null;
 }
 
 export async function deleteNote(id: string) {

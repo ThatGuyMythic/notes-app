@@ -359,3 +359,31 @@ describe('backups and keep-alive', () => {
     await expect(as(db, null, (tx) => tx.query('select public.db_size()'))).rejects.toThrow();
   });
 });
+
+describe('versions (stage 4)', () => {
+  it('a new version replaces the current flag in one batch; deleting it brings the old one back', async () => {
+    await seedA();
+    const ts = new Date().toISOString();
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'note_versions', op: 'update', row: { id: id(5), is_current: false } },
+        { t: 'note_versions', op: 'insert', row: { id: id(30), note_id: id(4), version_number: 2, is_current: true, created_at: ts } },
+        { t: 'entries', op: 'insert', row: { id: id(31), version_id: id(30), author_id: A, side: 'right', type: 'text', body: 'v2', created_at: ts } },
+      ]),
+    );
+    const cur = () => rows(db, `select id from public.note_versions where note_id = $1 and is_current`, [id(4)]);
+    expect(await cur()).toEqual([{ id: id(30) }]);
+    // two current versions are refused
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'note_versions', op: 'update', row: { id: id(5), is_current: true } }]))).rejects.toThrow();
+    // B can't see or add versions to A's note
+    expect(await as(db, B, (tx) => rows(tx, `select id from public.note_versions where note_id = $1`, [id(4)]))).toEqual([]);
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'note_versions', op: 'delete', id: id(30) },
+        { t: 'note_versions', op: 'update', row: { id: id(5), is_current: true } },
+      ]),
+    );
+    expect(await cur()).toEqual([{ id: id(5) }]);
+    expect(await rows(db, `select count(*)::int as n from public.entries where id = $1`, [id(31)])).toEqual([{ n: 0 }]);
+  });
+});

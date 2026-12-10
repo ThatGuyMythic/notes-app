@@ -36,7 +36,9 @@ function Tile({ m, size, onOpen, more }: { m: Media; size: DisplaySize; onOpen()
       ? 'Will retry…'
       : job.stage === 'upload'
         ? 'Uploading…'
-        : 'Preparing…'
+        : job.stage === 'copy'
+          ? 'Copying…'
+          : 'Preparing…'
     : pending
       ? 'Uploading on another device…'
       : null;

@@ -88,6 +88,27 @@ describe('undo', () => {
     expect((await d.entry_items.toArray()).map((i) => i.text)).toEqual(['milk']);
   });
 
+  it('undoes a new version and makes the old one current again', async () => {
+    await send('*plan\nfirst');
+    const r = await send('~plan\nsecond');
+    expect(await d.note_versions.count()).toBe(3);
+    await undo(r);
+    const vs = (await d.note_versions.toArray()).filter((v) => v.note_id !== 'mc');
+    expect(vs.map((v) => [v.version_number, v.is_current])).toEqual([[1, true]]);
+    expect(await bodies()).toEqual(['first']);
+  });
+
+  it('keeps a new version that gained bubbles since', async () => {
+    await send('*plan\nfirst');
+    const r = await send('~plan');
+    await send('plan\nlater');
+    const p = await undo(r);
+    expect(p.kept).toEqual(['the new version of "plan"']);
+    const vs = (await d.note_versions.toArray()).filter((v) => v.note_id !== 'mc');
+    expect(vs.filter((v) => v.is_current)).toHaveLength(1);
+    expect(vs).toHaveLength(2);
+  });
+
   it('commands with nothing to change leave no record', async () => {
     const plan = await planMessage('pin taxes', home, localLookup(d, U), env);
     expect(undoRecordFor('x', plan.ops, [], 'home')).toBeNull();

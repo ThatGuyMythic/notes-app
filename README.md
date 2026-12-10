@@ -1,8 +1,13 @@
 # Notes — chat-style personal notes app
 
-Stages 1–2 of 9: accounts, row-level security, nested folders, notes, central notes,
+Stages 1–4 of 10: accounts, row-level security, nested folders, notes, central notes,
 bubbles, checklists, the home chat and composer, hold menus, side flip,
-offline-first storage with a sync queue, offline search, and basic theming.
+offline-first storage with a sync queue, offline search, basic theming (1);
+photos and videos (2); pins, undo, export and backups (3); note versions (4).
+
+Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
+7 friends and shared folders (plus a weekly full-database backup to R2) · 8 quick capture,
+link previews, install polish · 9 texting number · 10 visual revamp (added by the owner).
 
 The spec lives with the owner; this repo follows its stage plan.
 
@@ -132,7 +137,9 @@ npm run build                # production build in dist/
   one user can never read or write another user's rows, plus main/central protection and naming.
 - `tests/db/naming-parity.test.ts` – the app and the database agree on every naming rule.
 
-Undo and shared-folder permission tests arrive with stages 3 and 7.
+- `tests/undo.test.ts`, `tests/export.test.ts`, `tests/versions.test.ts` – stages 3 and 4.
+
+Shared-folder permission tests arrive with stage 7.
 
 ## How sync works (short)
 
@@ -153,3 +160,22 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - Replies to messages are kept on the device that sent them (they are not synced).
 - `undo`, `pin`, `~versions`, dates, media, whiteboards, links, friends and sharing reply
   "arrives in stage N" and save nothing.
+
+## Stage 3 notes and decisions
+
+- Undo keeps a short log on the device (what each message created) and deletes those rows,
+  instead of soft-delete timestamps on the server. Same result, less database work.
+- The weekly server backup was dropped for now (owner's choice); a full-database backup to R2
+  is planned before friends join (stage 7). "Back up now" covers one person's own data.
+- Keep-alive: a separate Cloudflare Worker (`tools/keepalive/worker.js`) on a daily Cron Trigger
+  calls `keep_alive()` with the public key.
+
+## Stage 4 notes and decisions
+
+- Versions are numbered by position ("v2 of 3"), so deleting one renumbers the rest.
+- The version on screen is where new bubbles and merges go; messages sent from elsewhere go to the
+  newest version. A bar shows when you're looking at an older one.
+- `~` on its own inside an open note starts a new, empty version of that note.
+- "Copy" copies bubbles, lists, photos and videos. Copied photos/videos are copied in storage by
+  the `media` function (`copy` op) and count against the person who made the copy.
+- Central notes have no versions (they have no title to name them by).

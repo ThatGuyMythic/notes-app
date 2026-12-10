@@ -70,6 +70,21 @@ export class MediaEngine {
     this.kick(0);
   }
 
+  /** Copied versions: copy the stored files, and show local copies straight away. */
+  async addCopies(copies: { id: string; from: string }[]) {
+    if (!copies.length) return;
+    const now = new Date().toISOString();
+    await this.d.transaction('rw', this.d.blobs, this.d.media_jobs, async () => {
+      for (const c of copies) {
+        const local = await this.d.blobs.where('media_id').equals(c.from).toArray();
+        // display copies are reused as they are; a local original still waiting to upload is copied too
+        await this.d.blobs.bulkPut(local.map((b) => ({ ...b, media_id: c.id, uploaded: b.kind === 'display' ? true : b.uploaded, savedAt: now })));
+        await this.d.media_jobs.put({ media_id: c.id, stage: 'copy', from: c.from, attempts: 0, nextAt: 0 });
+      }
+    });
+    this.kick(0);
+  }
+
   async run() {
     if (this.running) {
       this.again = true;
@@ -117,7 +132,7 @@ export class MediaEngine {
         continue;
       }
       try {
-        const done = await this.step(job.media_id, job.stage);
+        const done = job.stage === 'copy' ? await this.copyStep(job.media_id, job.from!) : await this.step(job.media_id, job.stage);
         if (done === 'wait') next = Math.min(next, Date.now() + 3000);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -224,6 +239,38 @@ export class MediaEngine {
     }
     const fresh = await d.media.get(mediaId);
     if (fresh && fresh.status !== 'ready') {
+      await commit(d, [{ t: 'media', op: 'update', row: { id: mediaId, status: 'ready' } }], crypto.randomUUID());
+      this.sync.kick();
+    }
+    await d.media_jobs.delete(mediaId);
+    return 'done';
+  }
+
+  private async copyStep(mediaId: string, from: string): Promise<'done' | 'wait'> {
+    const d = this.d;
+    const m = await d.media.get(mediaId);
+    if (!m) {
+      await d.media_jobs.delete(mediaId);
+      await d.blobs.where('media_id').equals(mediaId).delete();
+      return 'done';
+    }
+    const src = await d.media.get(from);
+    if (!src) {
+      // the source went before its files could be copied
+      throw new BackendError('The photo or video it was copied from was deleted', 'rejected');
+    }
+    // the source must be fully stored, and both rows on the server
+    if (src.status !== 'ready' || (await d.media_jobs.get(from))) return 'wait';
+    if (!this.online()) return 'wait';
+    if ((await this.rowPending(mediaId)) || (await this.rowPending(from))) {
+      this.sync.kick(0);
+      return 'wait';
+    }
+    await this.store.copy(from, mediaId);
+    // the copied original is stored now; a local copy of it isn't needed
+    await d.blobs.where('media_id').equals(mediaId).filter((b) => b.kind === 'original').delete();
+    await d.blobs.where('media_id').equals(mediaId).modify({ uploaded: true });
+    if (m.status !== 'ready') {
       await commit(d, [{ t: 'media', op: 'update', row: { id: mediaId, status: 'ready' } }], crypto.randomUUID());
       this.sync.kick();
     }

@@ -116,6 +116,34 @@ Deno.serve(async (req) => {
         return json({ urls, expiresIn: READ_TTL });
       }
 
+      // Copy the files of a media row into another row (a copied note version).
+      // The caller must be able to see the source and own the new row; the
+      // copies count against the caller's storage.
+      case 'copy': {
+        const fromId = String(body.fromId ?? '');
+        const toId = String(body.toId ?? '');
+        if (!UUID.test(fromId) || !UUID.test(toId) || fromId === toId) return json({ error: 'Bad request' }, 400);
+        const { data, error } = await sb.from('media').select('id, uploader_id, original_name, display').in('id', [fromId, toId]);
+        if (error) throw error;
+        const src = (data ?? []).find((r) => r.id === fromId) as MediaRow | undefined;
+        const dst = (data ?? []).find((r) => r.id === toId) as MediaRow | undefined;
+        if (!src || !dst) return json({ error: 'Not found' }, 404);
+        if (dst.uploader_id !== userId) return json({ error: 'Only your own copies can be filled' }, 403);
+        const names = [...new Set([src.original_name, ...displayNames(src)])].filter((n) => NAME.test(n));
+        for (const n of names) {
+          const res = await s3.fetch(objectUrl(keyOf(userId, toId, n)), {
+            method: 'PUT',
+            headers: { 'x-amz-copy-source': `/${BUCKET}/${keyOf(src.uploader_id, fromId, n).split('/').map(encodeURIComponent).join('/')}` },
+          });
+          if (!res.ok) {
+            // a display copy that was never made is fine; the original is not
+            if (res.status === 404 && n !== src.original_name) continue;
+            return json({ error: `Copy failed for ${n} (${res.status})` }, res.status === 404 ? 404 : 502);
+          }
+        }
+        return json({ copied: names.length });
+      }
+
       // Remove files of this user's deleted media.
       case 'gc': {
         const { data, error } = await sb.rpc('my_media_garbage', { max_rows: 50 });

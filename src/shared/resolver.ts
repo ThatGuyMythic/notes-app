@@ -11,6 +11,8 @@ export interface Lookup {
   /** All notes in those folders, central notes included. */
   notes(): Promise<Note[]>;
   currentVersion(noteId: string): Promise<NoteVersion | undefined>;
+  /** Every version of a note. */
+  versions(noteId: string): Promise<NoteVersion[]>;
   entries(versionId: string): Promise<Entry[]>;
   items(entryId: string): Promise<EntryItem[]>;
 }
@@ -30,6 +32,8 @@ export interface Ctx {
   noteId?: string | null;
   /** Side for the next bubble. */
   side: Side;
+  /** The version on screen (note mode); bubbles go there instead of the current version. */
+  versionId?: string | null;
   /** Bubble picked with "Merge into this". */
   mergeTargetId?: string | null;
 }
@@ -238,8 +242,23 @@ function attachMedia(parsed: Parsed, media: MediaDraft[]): Parsed {
   }
 }
 
-async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content, side: Side, folders: Folder[]): Promise<Plan> {
-  const version = await lookup.currentVersion(note.id);
+/** The version that bubbles go to: the one on screen, else the current one. */
+async function targetVersion(lookup: Lookup, note: Note, ctx?: Ctx) {
+  if (ctx?.versionId && ctx.noteId === note.id) {
+    const v = (await lookup.versions(note.id)).find((x) => x.id === ctx.versionId);
+    if (v) return v;
+  }
+  return lookup.currentVersion(note.id);
+}
+
+/** "v2 of 3" numbering: position among the note's versions, oldest first. */
+export function versionPosition(versions: NoteVersion[], id: string) {
+  const sorted = [...versions].sort((a, b) => a.version_number - b.version_number);
+  return { index: sorted.findIndex((v) => v.id === id) + 1, count: sorted.length };
+}
+
+async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content, side: Side, folders: Folder[], ctx?: Ctx): Promise<Plan> {
+  const version = await targetVersion(lookup, note, ctx);
   if (!version) return fail('That note has no current version yet. Nothing saved.');
   const existing = await lookup.entries(version.id);
   const { ops, what } = await contentOps(env, lookup, version.id, existing, content, side);
@@ -251,7 +270,6 @@ async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content,
   };
 }
 
-const notYet = (what: string, stage: number) => fail(`${what} arrive${what.endsWith('s') ? '' : 's'} in stage ${stage}. Nothing saved.`);
 
 export async function planMessage(text: string, ctx: Ctx, lookup: Lookup, env: Env, media?: MediaDraft[]): Promise<Plan> {
   let parsed = parseMessage(text, ctx.mode === 'home' ? 'home' : 'inline');
@@ -278,8 +296,57 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
       return { ok: true, ops: [], reply: `Pinned the search "${parsed.term}".`, effect: { pin: parsed.term } };
     case 'unpin':
       return { ok: true, ops: [], reply: `Unpinned the search "${parsed.term}".`, effect: { unpin: parsed.term } };
-    case 'newVersion':
-      return notYet('Versions', 4);
+    case 'newVersion': {
+      let note: Note | undefined;
+      if (parsed.title === '') {
+        note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : undefined;
+        if (!note || note.is_central) return fail('Open a note first, or type ~ and the note title. Nothing saved.');
+      } else {
+        let found = titled.filter((n) => eq(n.title, parsed.title));
+        if (parsed.folder !== null) {
+          const f = findFolder(parsed.folder);
+          if (!f) return fail(`No folder named "${parsed.folder}". Nothing saved.`);
+          found = found.filter((n) => n.folder_id === f.id);
+        } else if (ctx.mode !== 'home') {
+          const here = found.filter((n) => n.folder_id === ctx.folderId);
+          if (here.length) found = here;
+        }
+        if (found.length === 0) {
+          return fail(`No note named "${parsed.title}"${parsed.folder !== null ? ` in "${parsed.folder}"` : ''}. Nothing saved.`);
+        }
+        if (found.length > 1) {
+          const where = found.map((n) => fname(n.folder_id)).join(', ');
+          return fail(`"${parsed.title}" is in several folders (${where}). Send it as "folder ~${parsed.title}". Nothing saved.`);
+        }
+        note = found[0];
+      }
+      if (note.type !== 'chat') return fail("Whiteboards don't have versions. Nothing saved.");
+      const vs = await lookup.versions(note.id);
+      const cur = vs.find((v) => v.is_current);
+      const now = env.now();
+      const versionId = env.newId();
+      const number = Math.max(0, ...vs.map((v) => v.version_number)) + 1;
+      // the old current version stops being current first (only one may be current)
+      const ops: Op[] = [];
+      if (cur) ops.push({ t: 'note_versions', op: 'update', row: { id: cur.id, is_current: false } });
+      ops.push({
+        t: 'note_versions',
+        op: 'insert',
+        row: { id: versionId, note_id: note.id, version_number: number, label: null, is_current: true, created_at: now, updated_at: now },
+      });
+      const label = `v${vs.length + 1} of ${noteLabel(note, folders)}`;
+      if (!hasContent(parsed.content)) {
+        return { ok: true, ops, reply: `Started ${label}. It's empty.`, open: { folderId: note.folder_id, noteId: note.id } };
+      }
+      const c = await contentOps(env, lookup, versionId, [], parsed.content, ctx.side);
+      return {
+        ok: true,
+        ops: [...ops, ...c.ops],
+        reply: `Started ${label} and ${c.what.charAt(0).toLowerCase() + c.what.slice(1)} to it.`,
+        open: { folderId: note.folder_id, noteId: note.id },
+        landedNoteId: note.id,
+      };
+    }
 
     case 'createFolder': {
       let parentId: string | null = null;
@@ -397,7 +464,7 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
       if (parsed.error) return fail(`${parsed.error} Nothing saved.`);
       const note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : central(ctx.folderId);
       if (!note) return fail('That note is not available on this device yet. Nothing saved.');
-      const plan = await addToNote(env, lookup, note, parsed.content, ctx.side, folders);
+      const plan = await addToNote(env, lookup, note, parsed.content, ctx.side, folders, ctx);
       // photos sent on their own from the home chat open the home folder, like text does
       return ctx.mode === 'home' ? { ...plan, open: { folderId: note.folder_id }, navigate: plan.ok } : plan;
     }
@@ -405,7 +472,7 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
     case 'merge': {
       if (ctx.mode === 'home') return fail('Open a note first, then use + to merge into a bubble. Nothing saved.');
       const note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : central(ctx.folderId);
-      const version = note && (await lookup.currentVersion(note.id));
+      const version = note && (await targetVersion(lookup, note, ctx));
       if (!note || !version) return fail('Nothing to merge into. Nothing saved.');
       const entries = (await lookup.entries(version.id)).filter((e) => e.type === 'text' || e.type === 'checklist');
       const target =

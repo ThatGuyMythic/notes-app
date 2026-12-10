@@ -7,6 +7,8 @@ export interface MediaStore {
   uploadUrls(mediaId: string, names: string[]): Promise<Record<string, string>>;
   /** Links to view display copies (or originals) of media I can see: id -> name -> GET url. */
   readUrls(mediaIds: string[], original?: boolean): Promise<Record<string, Record<string, string>>>;
+  /** Copy the stored files of one media item to another (a copied version). */
+  copy(fromId: string, toId: string): Promise<void>;
   /** Delete files of my deleted media. Returns true if there may be more. */
   collectGarbage(): Promise<boolean>;
 }
@@ -41,6 +43,9 @@ export const mediaStore: MediaStore = {
   async readUrls(mediaIds, original = false) {
     if (mediaIds.length === 0) return {};
     return (await call<{ urls: Record<string, Record<string, string>> }>({ op: 'sign-read', mediaIds, original })).urls;
+  },
+  async copy(fromId, toId) {
+    await call({ op: 'copy', fromId, toId });
   },
   async collectGarbage() {
     return (await call<{ more: boolean }>({ op: 'gc' })).more;

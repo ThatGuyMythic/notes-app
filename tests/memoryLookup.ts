@@ -5,7 +5,7 @@ import type { Entry, EntryItem, Folder, Note, NoteVersion, Op } from '../src/sha
 export class MemDb implements Lookup {
   folders_: Folder[] = [];
   notes_: Note[] = [];
-  versions: NoteVersion[] = [];
+  versions_: NoteVersion[] = [];
   entries_: Entry[] = [];
   items_: EntryItem[] = [];
   media_: Record<string, unknown>[] = [];
@@ -15,13 +15,14 @@ export class MemDb implements Lookup {
 
   async folders() { return this.folders_; }
   async notes() { return this.notes_; }
-  async currentVersion(noteId: string) { return this.versions.find((v) => v.note_id === noteId && v.is_current); }
+  async currentVersion(noteId: string) { return this.versions_.find((v) => v.note_id === noteId && v.is_current); }
+  async versions(noteId: string) { return this.versions_.filter((v) => v.note_id === noteId); }
   async entries(versionId: string) { return this.entries_.filter((e) => e.version_id === versionId); }
   async items(entryId: string) { return this.items_.filter((i) => i.entry_id === entryId); }
 
   apply(ops: Op[]) {
     const table: Record<string, any[]> = {
-      folders: this.folders_, notes: this.notes_, note_versions: this.versions, entries: this.entries_, entry_items: this.items_, media: this.media_,
+      folders: this.folders_, notes: this.notes_, note_versions: this.versions_, entries: this.entries_, entry_items: this.items_, media: this.media_,
     };
     for (const op of ops) {
       const t = table[op.t];
@@ -37,7 +38,7 @@ export class MemDb implements Lookup {
     const now = db.env.now();
     db.folders_.push({ id: 'main', owner_id: 'user', parent_folder_id: null, name: 'main', color: '#7aa7d9', avatar: null, pinned: false, is_shared: false, is_main: true, created_at: now, updated_at: now });
     db.notes_.push({ id: 'main-c', folder_id: 'main', author_id: 'user', type: 'chat', title: null, is_central: true, pinned: false, created_at: now, updated_at: now });
-    db.versions.push({ id: 'main-v', note_id: 'main-c', version_number: 1, label: null, is_current: true, created_at: now, updated_at: now });
+    db.versions_.push({ id: 'main-v', note_id: 'main-c', version_number: 1, label: null, is_current: true, created_at: now, updated_at: now });
     return db;
   }
 }

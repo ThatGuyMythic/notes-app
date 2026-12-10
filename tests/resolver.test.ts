@@ -13,7 +13,7 @@ async function send(text: string, ctx: Ctx = home) {
 const folder = (name: string) => db.folders_.find((f) => f.name === name)!;
 const note = (title: string) => db.notes_.find((n) => n.title === title)!;
 const bubbles = (noteId: string) => {
-  const v = db.versions.find((v) => v.note_id === noteId && v.is_current)!;
+  const v = db.versions_.find((v) => v.note_id === noteId && v.is_current)!;
   return db.entries_.filter((e) => e.version_id === v.id);
 };
 const central = (folderId: string) => db.notes_.find((n) => n.folder_id === folderId && n.is_central)!;
@@ -30,7 +30,7 @@ describe('creating', () => {
     const f = folder('ideas');
     expect(f.parent_folder_id).toBeNull();
     expect(central(f.id)).toBeTruthy();
-    expect(db.versions.some((v) => v.note_id === central(f.id).id)).toBe(true);
+    expect(db.versions_.some((v) => v.note_id === central(f.id).id)).toBe(true);
   });
 
   it('parent #name nests and puts content in the central note', async () => {
@@ -225,11 +225,70 @@ describe('pin, unpin and undo are handled by the app', () => {
   });
 });
 
-describe('later-stage commands reply clearly and save nothing', () => {
-  it.each([['~plan', 4]])('%s', async (msg, stage) => {
-    const p = await send(msg as string);
-    expect(p).toMatchObject({ ok: false, ops: [] });
-    expect(p.reply).toContain(`stage ${stage}`);
+describe('versions (stage 4)', () => {
+  const versionsOf = (noteId: string) => db.versions_.filter((v) => v.note_id === noteId).sort((a, b) => a.version_number - b.version_number);
+
+  it('~title starts a new, empty current version; the old one stays', async () => {
+    await send('#work');
+    await send('work *plan\nfirst idea');
+    const p = await send('~plan');
+    expect(p.ok).toBe(true);
+    expect(p.reply).toBe('Started v2 of "plan" in "work". It\'s empty.');
+    const vs = versionsOf(note('plan').id);
+    expect(vs.map((v) => [v.version_number, v.is_current])).toEqual([[1, false], [2, true]]);
+    expect(bubbles(note('plan').id)).toEqual([]);
+    expect(db.entries_.filter((e) => e.version_id === vs[0].id).map((e) => e.body)).toEqual(['first idea']);
+    // later messages go to the new version
+    await send('plan\nsecond try');
+    expect(bubbles(note('plan').id).map((e) => e.body)).toEqual(['second try']);
+  });
+
+  it('the old current flag is cleared before the new version is added (only one may be current)', async () => {
+    await send('*plan');
+    const p = await send('~plan\nfresh start');
+    expect(p.ops.map((o) => `${o.t}:${o.op}`).slice(0, 3)).toEqual(['note_versions:update', 'note_versions:insert', 'entries:insert']);
+    expect(p.reply).toContain('Started v2 of "plan" in "main" and');
+  });
+
+  it('folder ~title picks the folder; a title in several folders asks', async () => {
+    await send('#a');
+    await send('#b');
+    await send('a *plan');
+    await send('b *plan');
+    expect((await send('~plan')).reply).toContain('is in several folders');
+    expect((await send('b ~plan')).ok).toBe(true);
+    expect(versionsOf(db.notes_.find((n) => n.title === 'plan' && n.folder_id === folder('b').id)!.id)).toHaveLength(2);
+    expect((await send('c ~plan')).reply).toBe('No folder named "c". Nothing saved.');
+    expect((await send('~nope')).reply).toBe('No note named "nope". Nothing saved.');
+  });
+
+  it('inside a folder, ~title prefers that folder; inside a note, ~ alone versions the open note', async () => {
+    await send('#a');
+    await send('#b');
+    await send('a *plan');
+    await send('b *plan');
+    const inB: Ctx = { mode: 'folder', folderId: folder('b').id, side: 'right' };
+    expect((await send('~plan', inB)).ok).toBe(true);
+    const planB = db.notes_.find((n) => n.title === 'plan' && n.folder_id === folder('b').id)!;
+    const inNote: Ctx = { mode: 'note', folderId: folder('b').id, noteId: planB.id, side: 'right' };
+    expect((await send('~', inNote)).reply).toBe('Started v3 of "plan" in "b". It\'s empty.');
+    expect((await send('~', inB)).ok).toBe(false);
+  });
+
+  it('bubbles go to the version on screen, not always the current one', async () => {
+    await send('*plan\nold');
+    await send('~plan\nnew');
+    const [v1] = versionsOf(note('plan').id);
+    const ctx: Ctx = { mode: 'note', folderId: 'main', noteId: note('plan').id, versionId: v1.id, side: 'right' };
+    await send('added to v1', ctx);
+    await send('+ merged', ctx);
+    expect(db.entries_.filter((e) => e.version_id === v1.id).map((e) => e.body)).toEqual(['old', 'added to v1\nmerged']);
+    expect(bubbles(note('plan').id).map((e) => e.body)).toEqual(['new']);
+  });
+
+  it('central notes have no title, so they cannot be versioned by name', async () => {
+    const inMain: Ctx = { mode: 'note', folderId: 'main', noteId: central('main').id, side: 'right' };
+    expect((await send('~', inMain)).ok).toBe(false);
   });
 });
 

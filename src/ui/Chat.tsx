@@ -16,6 +16,8 @@ export interface ChatProps {
   folderId: string;
   /** The note whose bubbles are shown (and which plain text goes to, except at home). */
   noteId: string | null;
+  /** The version on screen (default: the current one). */
+  versionId?: string | null;
   thread: string;
   label: string;
   folders: Folder[];
@@ -69,7 +71,7 @@ export function Chat(p: ChatProps) {
     let items: EntryItem[] = [];
     if (p.noteId) {
       const versions = await db.note_versions.where('note_id').equals(p.noteId).toArray();
-      const v = versions.find((x) => x.is_current) ?? versions[0];
+      const v = versions.find((x) => x.id === p.versionId) ?? versions.find((x) => x.is_current) ?? versions[0];
       if (v) {
         entries = await db.entries.where('version_id').equals(v.id).toArray();
         items = await db.entry_items.where('entry_id').anyOf(entries.map((e) => e.id)).toArray();
@@ -78,7 +80,7 @@ export function Chat(p: ChatProps) {
     const replies = await db.replies.where('thread').equals(p.thread).toArray();
     const mediaRows = await db.media.where('entry_id').anyOf(entries.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
     return { entries, items, replies, mediaRows };
-  }, [p.noteId, p.thread]);
+  }, [p.noteId, p.versionId, p.thread]);
 
   const list: Item[] = [
     ...(data?.entries ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e })),
@@ -97,7 +99,7 @@ export function Chat(p: ChatProps) {
   useEffect(() => {
     stick.current = true;
     setMergeId(null);
-  }, [p.noteId, p.thread]);
+  }, [p.noteId, p.versionId, p.thread]);
 
   async function onSend(text: string, files: File[]) {
     stick.current = true;
@@ -105,7 +107,7 @@ export function Chat(p: ChatProps) {
     if (mergeId && files.length === 0 && !text.trim().startsWith('+')) text = `+${text.replace(/^\s+/, '')}`;
     const plan = await sendMessage(
       text,
-      { mode: p.mode, folderId: p.folderId, noteId: p.mode === 'note' ? p.noteId : null, side, mergeTargetId: mergeId },
+      { mode: p.mode, folderId: p.folderId, noteId: p.mode === 'note' ? p.noteId : null, versionId: p.mode === 'note' ? p.versionId : null, side, mergeTargetId: mergeId },
       { thread: p.thread, displayedNoteId: p.noteId },
       files,
     );

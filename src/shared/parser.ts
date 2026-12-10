@@ -170,6 +170,8 @@ export function parseMessage(raw: string, mode: ParseMode): Parsed {
   if (cmd && cmd.before === null) {
     const c = contentOf(rest);
     if (isParsed(c)) return c;
+    // inside a note, "~" on its own starts a new version of that note
+    if (!cmd.name && cmd.command === 'newVersion') return build('newVersion', null, '', c);
     if (!cmd.name) return { kind: 'error', message: `Type a ${LABEL[cmd.command]}.` };
     return build(cmd.command, null, cmd.name, c);
   }

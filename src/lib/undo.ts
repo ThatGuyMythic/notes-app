@@ -85,6 +85,19 @@ export async function planUndo(d: LocalDb, rec: UndoRecord): Promise<UndoPlan> {
     }
   }
 
+  // a version made by "~title" is undone too, unless it has gained other bubbles
+  const keepVersions = new Set<string>();
+  for (const id of ids('note_versions')) {
+    const v = await d.note_versions.get(id);
+    if (!v || ids('notes').includes(v.note_id)) continue;
+    const entries = await d.entries.where('version_id').equals(id).toArray();
+    if (entries.some((e) => !created.has(e.id))) {
+      keepVersions.add(id);
+      const n = await d.notes.get(v.note_id);
+      kept.push(`the new version of "${n?.title ?? 'the note'}"`);
+    }
+  }
+
   const ops: Op[] = [];
   const del = async (t: WritableTable, id: string) => {
     if (await (d as any)[t].get(id)) ops.push({ t, op: 'delete', id });
@@ -95,11 +108,16 @@ export async function planUndo(d: LocalDb, rec: UndoRecord): Promise<UndoPlan> {
     const n = await d.notes.get(id);
     if (n && !n.is_central && !keepNotes.has(id)) await del('notes', id);
   }
+  for (const id of ids('note_versions')) {
+    const v = await d.note_versions.get(id);
+    if (v && !keepVersions.has(id) && !ids('notes').includes(v.note_id)) await del('note_versions', id);
+  }
   for (const id of ids('entries')) await del('entries', id);
   for (const id of ids('entry_items')) await del('entry_items', id);
   for (const id of ids('media')) await del('media', id);
   // put back edits, if the edited row still exists
   for (const op of rec.restore) {
+    if (keepVersions.size && op.t === 'note_versions') continue;
     if (op.op === 'update' && (await (d as any)[op.t].get(op.row[op.t === 'settings' ? 'user_id' : 'id']))) ops.push(op);
   }
   return { ops, kept };

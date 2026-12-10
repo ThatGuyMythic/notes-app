@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  exportZip, media, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast, unpin,
+  deleteVersion, exportZip, media, newVersion, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
-import { folderPath } from '../shared/resolver';
+import { folderPath, versionPosition } from '../shared/resolver';
 import type { Folder, Note } from '../shared/types';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
@@ -15,7 +15,7 @@ import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, us
 import { formatBytes } from '../lib/media/plan';
 import { NavButton } from './nav';
 import { PinChips } from './Pins';
-import { useUi } from './ui';
+import { type SheetAction, useUi } from './ui';
 
 // ---------------------------------------------------------------------------
 // shared bits
@@ -93,9 +93,10 @@ function useFolderMenu() {
 
 function useNoteMenu() {
   const ui = useUi();
-  return (n: Note, folders: Folder[], after?: () => void) => {
+  return (n: Note, folders: Folder[], after?: () => void, extra: SheetAction[] = []) => {
     const done = (err: string | null) => err && toast(err);
     ui.actions(n.title ?? 'central', [
+      ...extra,
       {
         label: 'Rename',
         run: async () => {
@@ -435,7 +436,8 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
     };
   }, [term, filters, version]);
 
-  const open = (n: Note) => (n.is_central ? ui.push({ name: 'folder', id: n.folder_id, mode: 'chat' }) : ui.push({ name: 'note', id: n.id }));
+  const open = (n: Note, version?: string | null) =>
+    n.is_central ? ui.push({ name: 'folder', id: n.folder_id, mode: 'chat' }) : ui.push({ name: 'note', id: n.id, version: version ?? undefined });
 
   return (
     <div className="search-panel">
@@ -460,7 +462,7 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
         <section key={g.folder.id} className="result-group">
           <h4>{g.path.join(' › ')}</h4>
           {g.hits.map((h) => (
-            <button key={h.note.id} className="result" onClick={() => open(h.note)}>
+            <button key={h.note.id} className="result" onClick={() => open(h.note, h.versionId)}>
               <div className="result-title">
                 {h.label}
                 {h.matches > 1 && <span className="muted"> · {h.matches} matches</span>}
@@ -658,11 +660,16 @@ function SubfolderChip({ folder, onTap, onHold }: { folder: Folder; onTap(): voi
 // ---------------------------------------------------------------------------
 // A chat note
 
-export function NoteScreen({ id }: { id: string }) {
+export function NoteScreen({ id, version: openVersion }: { id: string; version?: string }) {
   const ui = useUi();
   const folders = useMyFolders() ?? [];
   const note = useLiveQuery(() => db.notes.get(id), [id]);
-  const version = useLiveQuery(() => db.note_versions.where('note_id').equals(id).toArray(), [id]);
+  const versions = useLiveQuery(
+    async () => (await db.note_versions.where('note_id').equals(id).toArray()).sort((a, b) => a.version_number - b.version_number),
+    [id],
+  );
+  // null = the current version (follows a new version as soon as it is made)
+  const [picked, setPicked] = useState<string | null>(openVersion ?? null);
   const menu = useNoteMenu();
   if (note === undefined) {
     return (
@@ -673,7 +680,57 @@ export function NoteScreen({ id }: { id: string }) {
     );
   }
   const folder = folders.find((f) => f.id === note.folder_id);
-  const current = version?.find((v) => v.is_current);
+  const list = versions ?? [];
+  const shown = list.find((v) => v.id === picked) ?? list.find((v) => v.is_current) ?? list[list.length - 1];
+  const pos = shown ? versionPosition(list, shown.id) : { index: 1, count: 1 };
+  const go = (step: number) => {
+    const next = list[pos.index - 1 + step];
+    if (next) setPicked(next.is_current ? null : next.id);
+  };
+  const canVersion = !note.is_central && note.type === 'chat';
+
+  async function startVersion() {
+    if (!shown) return;
+    const make = async (copy: boolean) => {
+      const r = await newVersion(note!.id, copy ? shown.id : null);
+      if (typeof r === 'string') return toast(r);
+      setPicked(null);
+      toast(`Started v${list.length + 1}${copy ? ` as a copy of v${pos.index}` : ''}`);
+    };
+    ui.actions(`New version of “${note!.title}”`, [
+      { label: 'Start blank', run: () => make(false) },
+      { label: `Copy v${pos.index}`, hint: 'Bubbles, lists, photos and videos', run: () => make(true) },
+    ]);
+  }
+
+  const versionActions: SheetAction[] =
+    canVersion && list.length > 1 && shown
+      ? [
+          {
+            label: 'Choose version',
+            run: () =>
+              ui.actions('Choose version', [...list].reverse().map((v) => {
+                const p = versionPosition(list, v.id);
+                return {
+                  label: `v${p.index}${v.is_current ? ' (newest)' : ''}${v.id === shown.id ? ' · showing' : ''}`,
+                  hint: `Started ${timeLabel(v.created_at)}`,
+                  run: () => setPicked(v.is_current ? null : v.id),
+                };
+              })),
+          },
+          {
+            label: `Delete v${pos.index} only`,
+            danger: true,
+            run: async () => {
+              if (!(await ui.confirm(`Version ${pos.index} of “${note.title}” and its bubbles, photos and videos will be deleted permanently. The other versions stay.`, 'Delete version'))) return;
+              const err = await deleteVersion(shown.id);
+              if (err) return toast(err);
+              setPicked(null);
+            },
+          },
+        ]
+      : [];
+
   return (
     <div className="screen">
       <header className="top">
@@ -684,22 +741,42 @@ export function NoteScreen({ id }: { id: string }) {
           </div>
           <h1>{note.title ?? 'central'}</h1>
         </div>
-        {current && <span className="version-tag" title="Versions arrive in stage 4">v{current.version_number}</span>}
+        {canVersion && pos.count > 1 && (
+          <div className="version-nav" role="group" aria-label="Versions">
+            <button className="icon-btn small" aria-label="Older version" disabled={pos.index <= 1} onClick={() => go(-1)}><Icon name="back" size={16} /></button>
+            <button className="version-tag" onClick={() => versionActions[0]?.run()} title="Choose version">v{pos.index} of {pos.count}</button>
+            <button className="icon-btn small flip-x" aria-label="Newer version" disabled={pos.index >= pos.count} onClick={() => go(1)}><Icon name="back" size={16} /></button>
+          </div>
+        )}
         <SyncDot />
+        {canVersion && (
+          <button className="icon-btn" aria-label="New version" title="New version" onClick={startVersion}><Icon name="layers" /></button>
+        )}
         {!note.is_central && (
-          <button className="icon-btn" aria-label="Note options" onClick={() => menu(note, folders, () => ui.back())}><Icon name="more" /></button>
+          <button className="icon-btn" aria-label="Note options" onClick={() => menu(note, folders, () => ui.back(), versionActions)}><Icon name="more" /></button>
         )}
         <NavButton />
       </header>
+      {shown && !shown.is_current && (
+        <div className="old-version-bar">
+          Viewing v{pos.index} — not the newest. New bubbles go here.
+          <button onClick={() => setPicked(null)}>Go to newest</button>
+        </div>
+      )}
       <StickyStrip folderId={note.folder_id} currentNoteId={note.id} />
       <Chat
         mode="note"
         folderId={note.folder_id}
         noteId={note.id}
+        versionId={shown?.id ?? null}
         thread={`n:${note.id}`}
-        label={`Adding to: ${note.title ?? 'central'}`}
+        label={`Adding to: ${note.title ?? 'central'}${pos.count > 1 ? ` (v${pos.index})` : ''}`}
         folders={folders}
-        empty={<div className="empty small"><p>Empty note. Type below — Enter sends, the ⇄ button flips sides.</p></div>}
+        empty={
+          <div className="empty small">
+            <p>{pos.count > 1 ? `v${pos.index} is empty. Type below to fill it.` : 'Empty note. Type below — Enter sends, the ⇄ button flips sides.'}</p>
+          </div>
+        }
       />
     </div>
   );
@@ -957,7 +1034,7 @@ function UploadQueue() {
     return jobs.map((j, i) => ({ j, m: media[i] }));
   }, []);
   if (!rows?.length) return null;
-  const stageLabel = { process: 'Preparing', upload: 'Uploading', regenerate: 'Regenerating' } as const;
+  const stageLabel = { process: 'Preparing', upload: 'Uploading', regenerate: 'Regenerating', copy: 'Copying' } as const;
   return (
     <div className="queue">
       <div className="queue-head">

@@ -439,3 +439,12 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .pin-count { background: var(--accent-soft); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 600; min-width: 20px; text-align: center; }
 @media (min-width: 960px) { .pin-row { padding: 10px 24px 6px; } }
 .setting-row.warn { color: #c2410c; font-weight: 600; }
+
+/* versions */
+.version-nav { display: flex; align-items: center; gap: 0; flex: none; }
+.version-nav .icon-btn:disabled { opacity: 0.3; }
+.version-nav .version-tag { cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flip-x svg { transform: scaleX(-1); }
+.old-version-bar { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 13px; background: var(--accent-soft); color: var(--text); flex: none; }
+.old-version-bar button { margin-left: auto; font-weight: 600; color: var(--accent); white-space: nowrap; }
+@media (min-width: 960px) { .old-version-bar { padding: 7px 24px; } }

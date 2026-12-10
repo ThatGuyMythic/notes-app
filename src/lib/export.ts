@@ -43,8 +43,10 @@ export function noteMarkdown(
     return out.join('\n');
   }
   const ordered = [...versions].sort((a, b) => Number(b.is_current) - Number(a.is_current) || b.version_number - a.version_number);
+  const oldestFirst = [...versions].sort((a, b) => a.version_number - b.version_number);
   for (const v of ordered) {
-    if (ordered.length > 1) out.push(`## ${v.is_current ? 'Current version' : `Version ${v.version_number}`}${v.label ? ` — ${v.label}` : ''}`, '');
+    const n = oldestFirst.indexOf(v) + 1;
+    if (ordered.length > 1) out.push(`## Version ${n} of ${ordered.length}${v.is_current ? ' (newest)' : ''}${v.label ? ` — ${v.label}` : ''}`, '');
     const es = entries.filter((e) => e.version_id === v.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
     if (es.length === 0) out.push('_Empty._', '');
     for (const e of es) {

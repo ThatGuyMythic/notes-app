@@ -8,7 +8,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'folders' }
   | { name: 'folder'; id: string; mode?: 'notes' | 'chat' }
-  | { name: 'note'; id: string }
+  | { name: 'note'; id: string; version?: string }
   | { name: 'settings' }
   | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };
 
