@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { onToast } from '../lib/app';
 import { usePrefs } from './hooks';
-import { NavProvider } from './nav';
+import { NavProvider, Sidebar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen, SoonScreen } from './Screens';
 import { useUi } from './ui';
 
@@ -61,12 +61,15 @@ export function Shell() {
   return (
     <NavProvider>
     <div className="app">
+      <Sidebar />
+      <div className="main">
       {r.name === 'home' && <HomeScreen />}
       {r.name === 'folders' && <FoldersTab />}
       {r.name === 'folder' && <FolderScreen key={r.id} id={r.id} mode={r.mode} />}
       {r.name === 'note' && <NoteScreen key={r.id} id={r.id} />}
       {r.name === 'settings' && <SettingsScreen />}
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
+      </div>
 
       {update && (
         <div className="update-bar" role="status">

@@ -258,6 +258,19 @@ function ZoomImage({ m, onSwipe }: { m: Media; onSwipe(d: number): void }) {
         start.current = null;
       }}
       onPointerCancel={(e) => pts.current.delete(e.pointerId)}
+      onWheel={(e) => {
+        // desktop: scroll to zoom toward the cursor
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const cx = e.clientX - r.left - r.width / 2;
+        const cy = e.clientY - r.top - r.height / 2;
+        setAnimate(false);
+        setT((p) => {
+          const s = Math.min(6, Math.max(1, p.s * Math.exp(-e.deltaY * 0.0015)));
+          if (s === 1) return { s: 1, x: 0, y: 0 };
+          const k = s / p.s;
+          return { s, x: cx - (cx - p.x) * k, y: cy - (cy - p.y) * k };
+        });
+      }}
     >
       {m.placeholder && <img className="viewer-ph" src={m.placeholder} alt="" />}
       {src ? (

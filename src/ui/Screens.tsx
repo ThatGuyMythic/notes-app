@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
   media, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
@@ -144,22 +144,146 @@ function sortNotes(notes: Note[], activity: Map<string, string> | undefined) {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (activity?.get(b.id) ?? b.created_at).localeCompare(activity?.get(a.id) ?? a.created_at));
 }
 
-function Sticky({ note, onTap, onHold, current, small }: { note: Note; onTap(): void; onHold(): void; current?: boolean; small?: boolean }) {
-  const hold = useHold(onHold, onTap);
+/** Applies a saved drag order, keeping pinned notes first; new notes go after. */
+function applyOrder(sorted: Note[], order: string[] | undefined) {
+  if (!order?.length) return sorted;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const byRank = (a: Note, b: Note) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity);
+  const pinned = sorted.filter((n) => n.pinned);
+  const rest = sorted.filter((n) => !n.pinned);
+  // stable: notes without a saved place keep their default order at the end
+  return [...[...pinned].sort(byRank), ...[...rest].sort(byRank)];
+}
+
+function Sticky({
+  note, onTap, onHold, current, small, mouseHold = true, extra,
+}: { note: Note; onTap(): void; onHold(): void; current?: boolean; small?: boolean; mouseHold?: boolean; extra?: React.HTMLAttributes<HTMLDivElement> & { [k: string]: unknown } }) {
+  const hold = useHold(onHold, onTap, { mouseHold });
   const h = hash(note.id);
   const tilt = ((h % 7) - 3) * 0.6;
   return (
     <div
-      className={`sticky${small ? ' small' : ''}${current ? ' current' : ''}`}
+      {...extra}
+      className={`sticky${small ? ' small' : ''}${current ? ' current' : ''}${extra?.className ? ` ${extra.className}` : ''}`}
       style={{ '--sticky': STICKY_COLORS[h % STICKY_COLORS.length], '--tilt': `${tilt}deg` } as React.CSSProperties}
       role="button"
       tabIndex={0}
       aria-label={`Note ${note.title}${note.pinned ? ', pinned' : ''}`}
       onKeyDown={(e) => e.key === 'Enter' && onTap()}
       {...hold}
+      onPointerDown={(e) => {
+        hold.onPointerDown(e);
+        (extra?.onPointerDown as ((e: React.PointerEvent) => void) | undefined)?.(e);
+      }}
     >
       {note.pinned && <span className="sticky-pin"><Icon name="pin" size={12} /></span>}
       <span className="sticky-title">{note.title}</span>
+    </div>
+  );
+}
+
+/**
+ * The folder's sticky grid. On desktop, click and hold a sticky to pick it up,
+ * drag it to a new spot and let go; the order is saved (and synced) per folder.
+ * Right-click opens its menu. On phones, holding opens the menu as before.
+ */
+function StickyGrid({ folderId, notes, onOpen, onMenu, onAdd }: { folderId: string; notes: Note[]; onOpen(n: Note): void; onMenu(n: Note): void; onAdd(): void }) {
+  const prefs = usePrefs();
+  const ordered = applyOrder(notes, prefs.stickyOrder?.[folderId]);
+  const [drag, setDrag] = useState<{ id: string; order: string[]; x: number; y: number; ox: number; oy: number; w: number; h: number } | null>(null);
+  const pending = useRef<{ id: string; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const justDropped = useRef(false);
+
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const p = pending.current;
+      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
+        clearTimeout(p.timer);
+        pending.current = null;
+      }
+      setDrag((d) => {
+        if (!d) return d;
+        // which sticky is under the pointer? move the dragged one to its place
+        const under = document
+          .elementsFromPoint(e.clientX, e.clientY)
+          .find((el) => (el as HTMLElement).dataset?.stickyId && (el as HTMLElement).dataset.stickyId !== d.id) as HTMLElement | undefined;
+        let order = d.order;
+        if (under) {
+          const target = order.indexOf(under.dataset.stickyId!);
+          if (target >= 0) {
+            order = order.filter((x) => x !== d.id);
+            order.splice(target, 0, d.id);
+          }
+        }
+        return { ...d, x: e.clientX, y: e.clientY, order };
+      });
+    };
+    const up = () => {
+      if (pending.current) {
+        clearTimeout(pending.current.timer);
+        pending.current = null;
+      }
+      setDrag((d) => {
+        if (d) {
+          justDropped.current = true;
+          setTimeout(() => (justDropped.current = false), 50);
+          void savePrefs({ stickyOrder: { ...(prefs.stickyOrder ?? {}), [folderId]: d.order } });
+        }
+        return null;
+      });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, [folderId, prefs.stickyOrder]);
+
+  function startPress(e: React.PointerEvent, n: Note) {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    const x = e.clientX;
+    const y = e.clientY;
+    pending.current = {
+      id: n.id, x, y,
+      timer: setTimeout(() => {
+        pending.current = null;
+        setDrag({ id: n.id, order: ordered.map((o) => o.id), x, y, ox: x - r.left, oy: y - r.top, w: r.width, h: r.height });
+      }, 220),
+    };
+  }
+
+  const shown = drag ? (drag.order.map((id) => notes.find((n) => n.id === id)).filter(Boolean) as Note[]) : ordered;
+  const dragged = drag && notes.find((n) => n.id === drag.id);
+  return (
+    <div className={`sticky-grid${drag ? ' dragging' : ''}`}>
+      {shown.map((n) => (
+        <Sticky
+          key={n.id}
+          note={n}
+          mouseHold={false}
+          onTap={() => !justDropped.current && onOpen(n)}
+          onHold={() => onMenu(n)}
+          extra={{
+            'data-sticky-id': n.id,
+            className: drag?.id === n.id ? 'placeholder' : undefined,
+            onPointerDown: (e: React.PointerEvent) => startPress(e, n),
+          }}
+        />
+      ))}
+      <button className="sticky add" onClick={onAdd} aria-label="New note">
+        <Icon name="plus" />
+        <span>Note</span>
+      </button>
+      {drag && dragged && (
+        <div className="sticky-float" style={{ left: drag.x - drag.ox, top: drag.y - drag.oy, width: drag.w, height: drag.h }}>
+          <Sticky note={dragged} onTap={() => {}} onHold={() => {}} />
+        </div>
+      )}
     </div>
   );
 }
@@ -465,15 +589,13 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
               <Icon name="plus" size={16} /> Folder
             </button>
           </div>
-          <div className="sticky-grid">
-            {stickies.map((n) => (
-              <Sticky key={n.id} note={n} onTap={() => ui.push({ name: 'note', id: n.id })} onHold={() => noteMenu(n, folders)} />
-            ))}
-            <button className="sticky add" onClick={newNote} aria-label="New note">
-              <Icon name="plus" />
-              <span>Note</span>
-            </button>
-          </div>
+          <StickyGrid
+            folderId={id}
+            notes={stickies}
+            onOpen={(n) => ui.push({ name: 'note', id: n.id })}
+            onMenu={(n) => noteMenu(n, folders)}
+            onAdd={newNote}
+          />
           {stickies.length === 0 && <p className="muted small center">No notes yet. Tap + to add one, or switch to Chat to write in this folder.</p>}
         </div>
       ) : (

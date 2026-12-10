@@ -6,7 +6,7 @@ import type { Folder, Prefs } from '../shared/types';
 
 export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
-  uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10,
+  uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {},
 };
 
 export function usePrefs(): Required<Prefs> {
@@ -61,7 +61,7 @@ export function useTypingFocus() {
  */
 export const HOLD_MS = 450;
 
-export function useHold(onHold: () => void, onTap?: () => void) {
+export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHold?: boolean } = {}) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
@@ -82,6 +82,11 @@ export function useHold(onHold: () => void, onTap?: () => void) {
   };
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    // with a mouse, right-click opens the menu; holding may mean something else (dragging)
+    if (e.pointerType === 'mouse' && opts.mouseHold === false) {
+      held.current = false;
+      return;
+    }
     held.current = false;
     start.current = { x: e.clientX, y: e.clientY };
     if (timer.current) clearTimeout(timer.current);

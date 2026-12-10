@@ -1,6 +1,7 @@
 // Top-right menu button and the tab menu that drops down from it.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
+import { useMyFolders } from './hooks';
 import { useUi, type Route } from './ui';
 
 const NavCtx = createContext<{ open: boolean; setOpen(v: boolean): void } | null>(null);
@@ -78,5 +79,60 @@ function NavMenu() {
         ))}
       </nav>
     </div>
+  );
+}
+
+/** Desktop sidebar: the tabs plus a folder tree (hidden on phones by CSS). */
+export function Sidebar() {
+  const ui = useUi();
+  const folders = useMyFolders() ?? [];
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const root = ui.stack[0];
+  const current = ui.route.name === 'folder' ? ui.route.id : null;
+  const children = (pid: string | null) =>
+    folders.filter((f) => f.parent_folder_id === pid).sort((a, b) => Number(b.is_main) - Number(a.is_main) || a.name.localeCompare(b.name));
+  const toggle = (id: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const renderTree = (pid: string | null, depth: number): ReactNode =>
+    children(pid).map((f) => {
+      const kids = children(f.id);
+      return (
+        <div key={f.id}>
+          <div className={`tree-row${current === f.id ? ' on' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}>
+            {kids.length ? (
+              <button className={`tree-toggle${open.has(f.id) ? ' open' : ''}`} aria-label={open.has(f.id) ? 'Collapse' : 'Expand'} onClick={() => toggle(f.id)}>
+                <Icon name="chevron" size={14} />
+              </button>
+            ) : (
+              <span className="tree-toggle" />
+            )}
+            <button className="tree-name" onClick={() => ui.reset({ name: 'folder', id: f.id, mode: 'notes' })}>
+              <span className="dot" style={{ background: f.color }} />
+              {f.name}
+            </button>
+          </div>
+          {open.has(f.id) && renderTree(f.id, depth + 1)}
+        </div>
+      );
+    });
+  return (
+    <aside className="sidebar" aria-label="Navigation">
+      <div className="sidebar-title">Notes</div>
+      <nav className="sidebar-tabs">
+        {TABS.map((t) => (
+          <button key={t.label} className={same(t.route, root) && ui.stack.length === 1 ? 'on' : ''} onClick={() => ui.reset(t.route)}>
+            <Icon name={t.icon} size={18} />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="sidebar-section">Folders</div>
+      <div className="sidebar-tree">{renderTree(null, 0)}</div>
+    </aside>
   );
 }

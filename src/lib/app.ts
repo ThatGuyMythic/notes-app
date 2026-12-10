@@ -94,15 +94,21 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
   if (!plan.ok && !plan.reply) return plan; // empty message
   const msgId = uuid();
   const landedHere = plan.landedNoteId !== undefined && plan.landedNoteId === view.displayedNoteId;
-  const replyId = await db.replies.add({
-    thread: view.thread,
-    msgId,
-    echo: landedHere ? undefined : text.trim(),
-    text: plan.reply,
-    status: plan.ok ? 'ok' : 'error',
-    open: landedHere ? undefined : plan.open,
-    created_at: new Date(Date.now() + 1).toISOString(),
-  });
+  // A message that simply landed in the chat you're looking at needs no reply:
+  // the bubble is the answer. Replies stay for anything that went elsewhere,
+  // created something, or failed.
+  const replyId =
+    plan.ok && landedHere
+      ? undefined
+      : await db.replies.add({
+          thread: view.thread,
+          msgId,
+          echo: landedHere ? undefined : text.trim(),
+          text: plan.reply,
+          status: plan.ok ? 'ok' : 'error',
+          open: landedHere ? undefined : plan.open,
+          created_at: new Date(Date.now() + 1).toISOString(),
+        });
   if (plan.ops.length) {
     await commit(db, plan.ops, msgId, replyId);
     sync.kick();

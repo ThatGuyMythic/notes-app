@@ -130,6 +130,8 @@ export interface Prefs {
   imageQuality?: 'standard' | 'high';
   /** Storage budget shown on the meter, in GB. */
   storageBudgetGb?: number;
+  /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
+  stickyOrder?: Record<string, string[]>;
 }
 
 export interface Settings {
