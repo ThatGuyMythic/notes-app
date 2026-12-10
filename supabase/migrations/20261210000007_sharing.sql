@@ -361,6 +361,17 @@ language sql stable security definer set search_path = '' as $$
   );
 $$;
 
+-- Moving something into a place more people can see is fine for your own private
+-- things; other people's things (from a shared folder) can't be carried to new eyes.
+create function private.would_expose(old_fid uuid, new_fid uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select private.would_lose(new_fid, old_fid, null)
+     and exists (
+       select 1 from unnest(case when old_fid is null then '{}'::uuid[] else private.folder_member_ids(old_fid) end) u
+       where u <> auth.uid()
+     );
+$$;
+
 create function private.guard_folder_move() returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -369,6 +380,12 @@ begin
      and (new.parent_folder_id is null or private.can_access_folder(new.parent_folder_id))
      and private.would_lose(old.parent_folder_id, new.parent_folder_id, new.id) then
     raise exception 'A folder can''t be moved out of a shared folder (the others would lose it)' using errcode = 'P0001';
+  end if;
+  if new.parent_folder_id is distinct from old.parent_folder_id
+     and coalesce(current_setting('app.copying', true), '') <> 'on'
+     and new.parent_folder_id is not null and old.parent_folder_id is not null
+     and private.would_expose(old.parent_folder_id, new.parent_folder_id) then
+    raise exception 'Things from a shared folder can''t be moved where other people would see them' using errcode = 'P0001';
   end if;
   return new;
 end $$;
@@ -382,6 +399,12 @@ begin
      and private.would_lose(old.folder_id, new.folder_id, null) then
     raise exception 'A note can''t be moved out of a shared folder (the others would lose it)' using errcode = 'P0001';
   end if;
+  if new.folder_id <> old.folder_id and private.would_expose(old.folder_id, new.folder_id) then
+    raise exception 'Things from a shared folder can''t be moved where other people would see them' using errcode = 'P0001';
+  end if;
+  if new.author_id <> old.author_id then
+    raise exception 'That field can''t be changed' using errcode = 'P0001';
+  end if;
   return new;
 end $$;
 create trigger b_share_move before update on public.notes for each row execute function private.guard_note_move();
@@ -393,7 +416,8 @@ declare moved boolean;
 begin
   -- each table's check is its own statement (plpgsql plans a whole expression at once)
   if tg_table_name = 'entries' then
-    moved := new.version_id <> old.version_id;
+    -- (and nobody can make a bubble look like someone else wrote it)
+    moved := new.version_id <> old.version_id or new.author_id <> old.author_id;
   elsif tg_table_name = 'entry_items' then
     moved := new.entry_id <> old.entry_id;
   elsif tg_table_name = 'note_versions' then
@@ -401,7 +425,8 @@ begin
   elsif tg_table_name = 'note_dates' then
     moved := new.version_id <> old.version_id or new.entry_id is distinct from old.entry_id;
   else
-    moved := new.entry_id is distinct from old.entry_id or new.note_id is distinct from old.note_id;
+    moved := new.entry_id is distinct from old.entry_id or new.note_id is distinct from old.note_id
+             or (new.uploader_id <> old.uploader_id and coalesce(current_setting('app.copying', true), '') <> 'on');
   end if;
   if moved then
     raise exception 'That can''t be moved' using errcode = 'P0001';

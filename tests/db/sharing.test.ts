@@ -162,6 +162,26 @@ describe('sharing a folder', () => {
     expect(await q(A, `select name from public.folders where id = $1`, [id(42)])).toEqual([{ name: 'ideas' }]);
   });
 
+  it("someone else's things can't be carried to new eyes, and authorship can't be faked", async () => {
+    await seedTrip();
+    await share();
+    // B shares a folder of their own with C
+    await befriend(B, C, 'cal', 'bea');
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'folders', op: 'insert', row: { id: id(80), owner_id: B, parent_folder_id: null, name: 'bc', created_at: ts() } }]));
+    await call(B, `select public.invite_to_folder($1, $2)`, [id(80), [C]]);
+    const [inv] = await q(C, `select invite_id from public.my_invites()`);
+    await call(C, `select public.respond_folder_invite($1, true)`, [inv.invite_id]);
+    // B can't move A's sub-folder or note into the folder C sees
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'folders', op: 'update', row: { id: id(2), parent_folder_id: id(80) } }]))).rejects.toThrow(/moved/);
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'notes', op: 'update', row: { id: id(3), folder_id: id(80) } }]))).rejects.toThrow();
+    expect(await q(C, `select count(*)::int as n from public.notes where id = $1`, [id(3)])).toEqual([{ n: 0 }]);
+    // nor pretend A wrote something, or take over A's bubble
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), author_id: B } }]))).rejects.toThrow();
+    await expect(
+      as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'insert', row: { id: id(81), version_id: id(4), author_id: A, type: 'text', body: 'fake', created_at: ts() } }])),
+    ).rejects.toThrow();
+  });
+
   it('note titles in a shared folder are unique in it and may match folder names', async () => {
     await seedTrip();
     await share();
