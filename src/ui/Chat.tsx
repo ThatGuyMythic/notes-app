@@ -1,13 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  deleteEntry, editChecklist, editTextEntry, sendMessage, setEntrySide, toast, toggleItem,
+  currentUser, deleteEntry, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
-import type { Entry, EntryItem, Folder, Side } from '../shared/types';
+import type { Entry, EntryItem, Folder, Media, Side } from '../shared/types';
 import { Composer } from './Composer';
-import { timeLabel, useHold } from './hooks';
+import { timeLabel, useHold, usePrefs } from './hooks';
+import { MediaGroup } from './Media';
 import { useUi } from './ui';
 
 export interface ChatProps {
@@ -26,6 +27,7 @@ type Item = { kind: 'entry'; at: string; entry: Entry } | { kind: 'reply'; at: s
 
 export function Chat(p: ChatProps) {
   const ui = useUi();
+  const prefs = usePrefs();
   const [side, setSide] = useState<Side>('right');
   const [mergeId, setMergeId] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -44,7 +46,8 @@ export function Chat(p: ChatProps) {
       }
     }
     const replies = await db.replies.where('thread').equals(p.thread).toArray();
-    return { entries, items, replies };
+    const mediaRows = await db.media.where('entry_id').anyOf(entries.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
+    return { entries, items, replies, mediaRows };
   }, [p.noteId, p.thread]);
 
   const list: Item[] = [
@@ -52,6 +55,7 @@ export function Chat(p: ChatProps) {
     ...(data?.replies ?? []).map((r): Item => ({ kind: 'reply', at: r.created_at, reply: r })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
+  const mediaOf = (id: string) => (data?.mediaRows ?? []).filter((m) => m.entry_id === id);
   const itemsOf = (id: string) => (data?.items ?? []).filter((i) => i.entry_id === id).sort((a, b) => a.position - b.position);
   const mergeEntry = data?.entries.find((e) => e.id === mergeId);
 
@@ -65,14 +69,15 @@ export function Chat(p: ChatProps) {
     setMergeId(null);
   }, [p.noteId, p.thread]);
 
-  async function onSend(text: string) {
+  async function onSend(text: string, files: File[]) {
     stick.current = true;
     // a bubble picked with "Merge into this" takes the next message, + or not
-    if (mergeId && !text.trim().startsWith('+')) text = `+${text.replace(/^\s+/, '')}`;
+    if (mergeId && files.length === 0 && !text.trim().startsWith('+')) text = `+${text.replace(/^\s+/, '')}`;
     const plan = await sendMessage(
       text,
       { mode: p.mode, folderId: p.folderId, noteId: p.mode === 'note' ? p.noteId : null, side, mergeTargetId: mergeId },
       { thread: p.thread, displayedNoteId: p.noteId },
+      files,
     );
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
     if (plan.navigate && plan.open) {
@@ -92,9 +97,15 @@ export function Chat(p: ChatProps) {
   }
 
   function bubbleMenu(e: Entry) {
-    ui.actions(e.type === 'checklist' ? `List “${e.body}”` : 'Bubble', [
-      { label: 'Edit', run: () => setEditing(e.id) },
-      { label: 'Merge into this', hint: 'Next “+” message goes here', run: () => setMergeId(e.id) },
+    const isMedia = e.type === 'media';
+    const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
+    ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
+      { label: isMedia ? 'Edit caption' : 'Edit', run: () => setEditing(e.id) },
+      ...(isMedia
+        ? mine.length
+          ? [{ label: 'Regenerate display copies', hint: 'Uses your quality setting', run: () => media.regenerate(mine.map((m) => m.id)) }]
+          : []
+        : [{ label: 'Merge into this', hint: 'Next message goes here', run: () => setMergeId(e.id) }]),
       { label: `Move to the ${e.side === 'right' ? 'left' : 'right'}`, run: async () => report(await setEntrySide(e.id, e.side === 'right' ? 'left' : 'right')) },
       {
         label: 'Delete',
@@ -125,6 +136,7 @@ export function Chat(p: ChatProps) {
               key={it.entry.id}
               entry={it.entry}
               items={itemsOf(it.entry.id)}
+              media={mediaOf(it.entry.id)}
               selected={mergeId === it.entry.id}
               editing={editing === it.entry.id}
               onHold={() => bubbleMenu(it.entry)}
@@ -132,7 +144,13 @@ export function Chat(p: ChatProps) {
               onDoneEditing={async (text) => {
                 setEditing(null);
                 if (text === null) return;
-                await report(it.entry.type === 'checklist' ? await editChecklist(it.entry, text) : await editTextEntry(it.entry.id, text));
+                await report(
+                  it.entry.type === 'checklist'
+                    ? await editChecklist(it.entry, text)
+                    : it.entry.type === 'media'
+                      ? await editCaption(it.entry.id, text)
+                      : await editTextEntry(it.entry.id, text),
+                );
               }}
             />
           ) : (
@@ -151,6 +169,7 @@ export function Chat(p: ChatProps) {
         mergeLabel={mergeEntry ? (mergeEntry.type === 'checklist' ? `list “${mergeEntry.body}”` : `“${mergeEntry.body.slice(0, 20)}${mergeEntry.body.length > 20 ? '…' : ''}”`) : null}
         onClearMerge={() => setMergeId(null)}
         onSend={onSend}
+        uploadLimitMb={prefs.uploadLimitMb}
       />
     </div>
   );
@@ -173,6 +192,7 @@ function ReplyView({ reply, onOpen }: { reply: Reply; onOpen(): void }) {
 interface BubbleProps {
   entry: Entry;
   items: EntryItem[];
+  media: Media[];
   selected: boolean;
   editing: boolean;
   onHold(): void;
@@ -180,7 +200,7 @@ interface BubbleProps {
   onDoneEditing(text: string | null): void;
 }
 
-function Bubble({ entry, items, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
+function Bubble({ entry, items, media: mediaRows, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
   const hold = useHold(onHold);
   const initial = entry.type === 'checklist' ? [entry.body, ...items.map((i) => `- ${i.text}`)].join('\n') : entry.body;
   const [draft, setDraft] = useState(initial);
@@ -200,6 +220,11 @@ function Bubble({ entry, items, selected, editing, onHold, onToggle, onDoneEditi
               <button className="btn primary" onClick={() => onDoneEditing(draft)}>Save</button>
             </div>
           </div>
+        ) : entry.type === 'media' ? (
+          <>
+            <MediaGroup items={mediaRows} caption={entry.body} />
+            {entry.body && <div className="text caption">{entry.body}</div>}
+          </>
         ) : entry.type === 'checklist' ? (
           <>
             <div className="list-name">{entry.body}</div>

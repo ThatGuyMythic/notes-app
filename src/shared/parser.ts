@@ -13,6 +13,8 @@ export interface Content {
   text: string | null;
   /** Checklist lines: a list name followed by "- item" lines. */
   list: { name: string; items: string[] } | null;
+  /** Photos/videos sent with the message (added by the app, not parsed). */
+  media?: import('./types').MediaDraft[];
 }
 
 export type CommandKind = 'createFolder' | 'createNote' | 'newVersion';

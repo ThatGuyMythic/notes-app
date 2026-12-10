@@ -3,6 +3,9 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // the image encoders ship their own .wasm files
+  optimizeDeps: { exclude: ['@jsquash/avif', '@jsquash/webp'] },
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({
@@ -27,6 +30,14 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // encoders are big: fetched the first time a photo is sent, then kept for offline
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'encoders', expiration: { maxEntries: 10 } },
+          },
+        ],
       },
     }),
   ],

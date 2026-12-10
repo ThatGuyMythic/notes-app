@@ -224,3 +224,53 @@ describe('later-stage commands reply clearly and save nothing', () => {
     expect(p.reply).toContain(`stage ${stage}`);
   });
 });
+
+describe('photos and videos (stage 2)', () => {
+  const photo = (id: string, type: 'image' | 'video' = 'image') => ({ id, type, mime: type === 'image' ? 'image/jpeg' : 'video/mp4', original_name: type === 'image' ? 'original.jpg' : 'original.mp4', size_bytes: 1234 });
+  const send2 = async (text: string, media: ReturnType<typeof photo>[], ctx: Ctx = home) => {
+    const plan = await planMessage(text, ctx, db, db.env, media);
+    if (plan.ok) db.apply(plan.ops);
+    return plan;
+  };
+  beforeEach(async () => {
+    await send('#work');
+    await send('work *plan');
+  });
+
+  it('one message with photos = one media bubble, text is the caption', async () => {
+    const ctx: Ctx = { mode: 'note', folderId: folder('work').id, noteId: note('plan').id, side: 'right' };
+    const p = await send2('beach day', [photo('p1'), photo('p2'), photo('v1', 'video')], ctx);
+    expect(p.reply).toBe('Added 2 photos and a video with your caption to "plan" in "work".');
+    const b = bubbles(note('plan').id);
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ type: 'media', body: 'beach day' });
+    expect(p.ops.filter((o) => o.t === 'media').map((o) => (o as any).row)).toMatchObject([
+      { id: 'p1', entry_id: b[0].id, position: 0, status: 'pending', uploader_id: 'user' },
+      { id: 'p2', position: 1 },
+      { id: 'v1', type: 'video', position: 2 },
+    ]);
+  });
+
+  it('photos alone at home go to the home folder and open it', async () => {
+    const p = await send2('', [photo('p3')]);
+    expect(p).toMatchObject({ ok: true, navigate: true, open: { folderId: 'main' } });
+    expect(bubbles('main-c')[0]).toMatchObject({ type: 'media', body: '' });
+  });
+
+  it('a name on line 1 sends the photo there, the rest is the caption', async () => {
+    const p = await send2('work plan\nnew sketch', [photo('p4')]);
+    expect(p.ok).toBe(true);
+    expect(bubbles(note('plan').id)[0]).toMatchObject({ type: 'media', body: 'new sketch' });
+  });
+
+  it('*title with photos makes the note with them', async () => {
+    await send2('work *trip\nday one', [photo('p5')]);
+    expect(bubbles(note('trip').id)[0]).toMatchObject({ type: 'media', body: 'day one' });
+  });
+
+  it('lists and merges cannot carry photos', async () => {
+    const ctx: Ctx = { mode: 'note', folderId: folder('work').id, noteId: note('plan').id, side: 'right' };
+    expect((await send2('Groceries\n- milk', [photo('p6')], ctx)).ok).toBe(false);
+    expect((await send2('+more', [photo('p7')], ctx)).ok).toBe(false);
+  });
+});

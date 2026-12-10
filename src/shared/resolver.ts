@@ -3,7 +3,7 @@
 // browser (local database) and in the texting-number service (server).
 import { folderNameProblem, noteTitleProblem } from './naming';
 import { parseMessage, type Content, type Parsed } from './parser';
-import type { Entry, EntryItem, Folder, Note, NoteVersion, Op, Side } from './types';
+import type { Entry, EntryItem, Folder, MediaDraft, Note, NoteVersion, Op, Side } from './types';
 
 export interface Lookup {
   /** All of the user's own folders. */
@@ -50,7 +50,7 @@ export const FOLDER_COLORS = ['#7aa7d9', '#8cc7a1', '#e3a76f', '#c792ea', '#e57c
 
 const eq = (a: string | null | undefined, b: string) => (a ?? '').toLowerCase() === b.toLowerCase();
 const fail = (reply: string): Plan => ({ ok: false, ops: [], reply });
-const hasContent = (c: Content) => c.text !== null || c.list !== null;
+const hasContent = (c: Content) => c.text !== null || c.list !== null || (c.media?.length ?? 0) > 0;
 
 export function folderPath(folderId: string, folders: Folder[]): string[] {
   const byId = new Map(folders.map((f) => [f.id, f]));
@@ -139,6 +139,28 @@ async function contentOps(
   side: Side,
 ): Promise<{ ops: Op[]; what: string }> {
   const now = env.now();
+  if (content.media?.length) {
+    const entryId = env.newId();
+    const ops: Op[] = [
+      {
+        t: 'entries', op: 'insert',
+        row: {
+          id: entryId, version_id: versionId, author_id: env.userId, side, type: 'media',
+          body: content.text ?? '', created_at: now, edited_at: null, updated_at: now,
+        },
+      },
+      ...content.media.map((m, i): Op => ({
+        t: 'media', op: 'insert',
+        row: {
+          id: m.id, entry_id: entryId, note_id: null, uploader_id: env.userId, type: m.type, mime: m.mime,
+          position: i, original_name: m.original_name, display: {}, width: null, height: null, duration_ms: null,
+          size_bytes: m.size_bytes, display_bytes: 0, placeholder: null, caption: null, lossless: false,
+          status: 'pending', created_at: now, updated_at: now,
+        },
+      })),
+    ];
+    return { ops, what: `Added ${describeMedia(content.media)}${content.text ? ' with your caption' : ''}` };
+  }
   if (content.list) {
     const list = existing.find((e) => e.type === 'checklist' && eq(e.body, content.list!.name));
     if (list) {
@@ -180,6 +202,40 @@ async function contentOps(
   return { ops, what: 'Added your message' };
 }
 
+export function describeMedia(media: { type: 'image' | 'video' }[]) {
+  const photos = media.filter((m) => m.type === 'image').length;
+  const videos = media.length - photos;
+  const part = (n: number, one: string, many: string) => (n === 1 ? `a ${one}` : `${n} ${many}`);
+  return [photos && part(photos, 'photo', 'photos'), videos && part(videos, 'video', 'videos')].filter(Boolean).join(' and ');
+}
+
+/** Puts attached photos/videos into a parsed message. */
+function attachMedia(parsed: Parsed, media: MediaDraft[]): Parsed {
+  const withMedia = (c: Content): Content => ({ ...c, media });
+  const listError: Parsed = { kind: 'error', message: "A list can't have photos attached. Send the photos as their own message." };
+  if ('content' in parsed && parsed.content?.list) return listError;
+  if (parsed.kind === 'target' && !('error' in parsed.whole) && parsed.whole.list) return listError;
+  switch (parsed.kind) {
+    case 'empty':
+      return { kind: 'content', content: { text: null, list: null, media } };
+    case 'content':
+      return {
+        ...parsed,
+        content: withMedia(parsed.content),
+        ifFolder: parsed.ifFolder && { ...parsed.ifFolder, content: withMedia(parsed.ifFolder.content) },
+      };
+    case 'target':
+      return { ...parsed, content: withMedia(parsed.content), whole: 'error' in parsed.whole ? parsed.whole : withMedia(parsed.whole) };
+    case 'createFolder':
+    case 'createNote':
+      return { ...parsed, content: withMedia(parsed.content) };
+    case 'merge':
+      return { kind: 'error', message: "Photos and videos can't be merged into a bubble. Send them on their own." };
+    default:
+      return parsed;
+  }
+}
+
 async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content, side: Side, folders: Folder[]): Promise<Plan> {
   const version = await lookup.currentVersion(note.id);
   if (!version) return fail('That note has no current version yet. Nothing saved.');
@@ -195,8 +251,9 @@ async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content,
 
 const notYet = (what: string, stage: number) => fail(`${what} arrive${what.endsWith('s') ? '' : 's'} in stage ${stage}. Nothing saved.`);
 
-export async function planMessage(text: string, ctx: Ctx, lookup: Lookup, env: Env): Promise<Plan> {
-  const parsed = parseMessage(text, ctx.mode === 'home' ? 'home' : 'inline');
+export async function planMessage(text: string, ctx: Ctx, lookup: Lookup, env: Env, media?: MediaDraft[]): Promise<Plan> {
+  let parsed = parseMessage(text, ctx.mode === 'home' ? 'home' : 'inline');
+  if (media?.length) parsed = attachMedia(parsed, media);
   return planParsed(parsed, ctx, lookup, env);
 }
 
@@ -337,7 +394,9 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
       if (parsed.error) return fail(`${parsed.error} Nothing saved.`);
       const note = ctx.mode === 'note' && ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : central(ctx.folderId);
       if (!note) return fail('That note is not available on this device yet. Nothing saved.');
-      return addToNote(env, lookup, note, parsed.content, ctx.side, folders);
+      const plan = await addToNote(env, lookup, note, parsed.content, ctx.side, folders);
+      // photos sent on their own from the home chat open the home folder, like text does
+      return ctx.mode === 'home' ? { ...plan, open: { folderId: note.folder_id }, navigate: plan.ok } : plan;
     }
 
     case 'merge': {

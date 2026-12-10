@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { folderPath } from '../shared/resolver';
 import type { Folder, Side } from '../shared/types';
+import { toast } from '../lib/app';
+import { formatBytes, mediaType } from '../lib/media/plan';
 import { Icon } from './Icon';
 
 type Box =
@@ -20,7 +22,14 @@ export interface ComposerProps {
   merging?: boolean;
   mergeLabel?: string | null;
   onClearMerge?(): void;
-  onSend(text: string): Promise<void>;
+  onSend(text: string, files: File[]): Promise<void>;
+  /** Largest single upload in MB. */
+  uploadLimitMb: number;
+}
+
+interface Picked {
+  file: File;
+  url: string;
 }
 
 const DASH = /^\s*-/;
@@ -29,7 +38,33 @@ export function Composer(p: ComposerProps) {
   const [text, setText] = useState('');
   const [box, setBox] = useState<Box | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<Picked[]>([]);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  function addFiles(list: FileList | null) {
+    if (!list) return;
+    const limit = p.uploadLimitMb * 1024 * 1024;
+    const ok: Picked[] = [];
+    for (const file of Array.from(list)) {
+      if (!mediaType(file.type, file.name)) {
+        toast(`${file.name} isn't a photo or video.`);
+        continue;
+      }
+      if (file.size > limit) {
+        toast(`${file.name} is ${formatBytes(file.size)}, over your ${p.uploadLimitMb} MB limit (Settings → Storage).`);
+        continue;
+      }
+      ok.push({ file, url: URL.createObjectURL(file) });
+    }
+    setPicked((cur) => [...cur, ...ok].slice(0, 20));
+  }
+  function removePicked(i: number) {
+    setPicked((cur) => {
+      URL.revokeObjectURL(cur[i].url);
+      return cur.filter((_, j) => j !== i);
+    });
+  }
 
   // grow with content, up to a limit
   useEffect(() => {
@@ -118,11 +153,14 @@ export function Composer(p: ComposerProps) {
 
   async function send() {
     const value = text;
-    if (!value.trim() || busy) return;
+    const files = picked.map((x) => x.file);
+    if ((!value.trim() && files.length === 0) || busy) return;
     setBusy(true);
     setText('');
+    picked.forEach((x) => URL.revokeObjectURL(x.url));
+    setPicked([]);
     try {
-      await p.onSend(value);
+      await p.onSend(value, files);
     } finally {
       setBusy(false);
       ta.current?.focus();
@@ -216,12 +254,42 @@ export function Composer(p: ComposerProps) {
           </span>
         )}
       </div>
+      {picked.length > 0 && (
+        <div className="picked">
+          {picked.map((x, i) => (
+            <div key={x.url} className="picked-item">
+              {x.file.type.startsWith('video/') ? <video src={x.url} muted playsInline /> : <img src={x.url} alt="" />}
+              <button aria-label={`Remove ${x.file.name}`} onClick={() => removePicked(i)}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="composer">
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <button className="icon-btn attach" aria-label="Add photos or videos" title="Add photos or videos" onClick={() => fileInput.current?.click()} onMouseDown={(e) => e.preventDefault()}>
+          <Icon name="attach" />
+        </button>
         <textarea
           ref={ta}
           rows={1}
           value={text}
-          placeholder={p.mode === 'home' ? 'Name, #folder or *note…' : 'Message'}
+          placeholder={picked.length ? 'Add a caption…' : p.mode === 'home' ? 'Name, #folder or *note…' : 'Message'}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              addFiles(e.clipboardData.files);
+            }
+          }}
           enterKeyHint="send"
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
@@ -245,7 +313,7 @@ export function Composer(p: ComposerProps) {
             <Icon name="flip" />
           </button>
         )}
-        <button className="send-btn" aria-label="Send" disabled={!text.trim() || busy} onClick={send} onMouseDown={(e) => e.preventDefault()}>
+        <button className="send-btn" aria-label="Send" disabled={(!text.trim() && picked.length === 0) || busy} onClick={send} onMouseDown={(e) => e.preventDefault()}>
           <Icon name="send" />
         </button>
       </div>

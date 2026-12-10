@@ -1,17 +1,26 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { currentUser, sync } from '../lib/app';
+import { currentUser, media, setPrefsCache, sync } from '../lib/app';
 import { db } from '../lib/db';
 import type { Folder, Prefs } from '../shared/types';
 
-export const DEFAULT_PREFS: Required<Prefs> = { theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null };
+export const DEFAULT_PREFS: Required<Prefs> = {
+  theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
+  uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10,
+};
 
 export function usePrefs(): Required<Prefs> {
   const s = useLiveQuery(() => {
     const id = currentUser();
     return id ? db.settings.get(id) : undefined;
   }, []);
-  return { ...DEFAULT_PREFS, ...(s?.prefs ?? {}) } as Required<Prefs>;
+  const prefs = { ...DEFAULT_PREFS, ...(s?.prefs ?? {}) } as Required<Prefs>;
+  setPrefsCache(prefs);
+  return prefs;
+}
+
+export function useMediaStatus() {
+  return useSyncExternalStore(media.subscribe, media.getStatus);
 }
 
 export function useSyncStatus() {

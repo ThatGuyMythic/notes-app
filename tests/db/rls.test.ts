@@ -265,3 +265,80 @@ describe('naming rules on the server', () => {
     await as(db, B, (tx) => applyBatch(tx, [{ t: 'folders', op: 'insert', row: { id: id(86), owner_id: B, name: 'ideas', created_at: ts() } }]));
   });
 });
+
+describe('media rows (stage 2)', () => {
+  beforeEach(seedA);
+  const media = (n: number, entry: string, uploader: string, extra: Record<string, unknown> = {}) => ({
+    t: 'media', op: 'insert',
+    row: {
+      id: id(n), entry_id: entry, uploader_id: uploader, type: 'image', mime: 'image/jpeg', original_name: 'original.jpg',
+      size_bytes: 1000, display_bytes: 300, display: { thumb: { w: 10, h: 10, files: { webp: { name: 'thumb.webp', bytes: 100 }, avif: { name: 'thumb.avif', bytes: 200 } } } },
+      created_at: new Date().toISOString(), ...extra,
+    },
+  });
+
+  it('follow the bubble: only people who can see the bubble see its media', async () => {
+    await as(db, A, (tx) => applyBatch(tx, [media(100, id(6), A)]));
+    await as(db, A, async (tx) => expect(await rows(tx, 'select * from public.media')).toHaveLength(1));
+    await as(db, B, async (tx) => expect(await rows(tx, 'select * from public.media')).toHaveLength(0));
+  });
+
+  it('B cannot attach media to A’s bubble, or claim A uploaded it', async () => {
+    await expect(as(db, B, (tx) => applyBatch(tx, [media(101, id(6), B)]))).rejects.toThrow(/row-level security/);
+    const bMain = await mainOf(B);
+    const bv = await centralVersionOf(bMain);
+    const ts = new Date().toISOString();
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'insert', row: { id: id(102), version_id: bv, author_id: B, type: 'media', body: '', created_at: ts } }]));
+    await expect(as(db, B, (tx) => applyBatch(tx, [media(103, id(102), A)]))).rejects.toThrow(/row-level security/);
+  });
+
+  it('B cannot change or delete A’s media', async () => {
+    await as(db, A, (tx) => applyBatch(tx, [media(104, id(6), A)]));
+    await as(db, B, (tx) => applyBatch(tx, [
+      { t: 'media', op: 'update', row: { id: id(104), caption: 'hacked' } },
+      { t: 'media', op: 'delete', id: id(104) },
+    ]));
+    expect((await rows(db, 'select caption from public.media where id = $1', [id(104)]))[0].caption).toBeNull();
+  });
+
+  it('file names must be plain and the uploader cannot be changed', async () => {
+    await expect(as(db, A, (tx) => applyBatch(tx, [media(105, id(6), A, { original_name: '../x' })]))).rejects.toThrow();
+    await as(db, A, (tx) => applyBatch(tx, [media(106, id(6), A)]));
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'media', op: 'update', row: { id: id(106), uploader_id: B } }]))).rejects.toThrow();
+  });
+
+  it('deleting the bubble queues every file for removal, and nobody but the server can read that list', async () => {
+    await as(db, A, (tx) => applyBatch(tx, [media(107, id(6), A)]));
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(6) }]));
+    expect(await rows(db, 'select * from public.media')).toHaveLength(0);
+    const g = await rows(db, 'select names from public.media_garbage where media_id = $1', [id(107)]);
+    expect([...g[0].names].sort()).toEqual(['original.jpg', 'thumb.avif', 'thumb.webp']);
+    await expect(as(db, A, (tx) => rows(tx, 'select * from public.media_garbage'))).rejects.toThrow(/permission denied/);
+  });
+
+  it('my_storage counts only my own uploads', async () => {
+    await as(db, A, (tx) => applyBatch(tx, [media(108, id(6), A)]));
+    const a = await as(db, A, (tx) => rows(tx, 'select * from public.my_storage()'));
+    expect(Number(a[0].originals)).toBe(1000);
+    expect(Number(a[0].display)).toBe(300);
+    expect(Number(a[0].files)).toBe(1);
+    const b = await as(db, B, (tx) => rows(tx, 'select * from public.my_storage()'));
+    expect(Number(b[0].files)).toBe(0);
+  });
+});
+
+describe('media cleanup list', () => {
+  it('each user sees and clears only their own entries', async () => {
+    await seedA();
+    const ts = new Date().toISOString();
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'media', op: 'insert', row: { id: id(200), entry_id: id(6), uploader_id: A, type: 'image', original_name: 'original.png', created_at: ts } }]));
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'media', op: 'delete', id: id(200) }]));
+    const mine = await as(db, A, (tx) => rows(tx, 'select * from public.my_media_garbage(10)'));
+    expect(mine).toHaveLength(1);
+    expect(await as(db, B, (tx) => rows(tx, 'select * from public.my_media_garbage(10)'))).toHaveLength(0);
+    await as(db, B, (tx) => tx.query('select public.clear_media_garbage($1)', [[mine[0].id]]));
+    expect(await as(db, A, (tx) => rows(tx, 'select * from public.my_media_garbage(10)'))).toHaveLength(1);
+    await as(db, A, (tx) => tx.query('select public.clear_media_garbage($1)', [[mine[0].id]]));
+    expect(await as(db, A, (tx) => rows(tx, 'select * from public.my_media_garbage(10)'))).toHaveLength(0);
+  });
+});

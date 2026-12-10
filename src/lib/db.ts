@@ -1,7 +1,7 @@
 // Local database (IndexedDB via Dexie). The app always reads and writes here
 // first; the sync layer copies changes to and from Supabase.
 import Dexie, { type Table } from 'dexie';
-import type { Entry, EntryItem, Folder, FolderMember, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
+import type { Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
   seq?: number;
@@ -28,6 +28,27 @@ export interface Reply {
   created_at: string;
 }
 
+/** File bytes kept on this device: originals until uploaded, display copies as a cache. */
+export interface StoredBlob {
+  media_id: string;
+  name: string;
+  kind: 'original' | 'display';
+  blob: Blob;
+  /** display.rev the copy belongs to */
+  rev: number;
+  uploaded: boolean;
+  savedAt: string;
+}
+
+/** Background work for one media item. */
+export interface MediaJob {
+  media_id: string;
+  stage: 'process' | 'upload' | 'regenerate';
+  attempts: number;
+  nextAt: number;
+  error?: string;
+}
+
 export interface Meta {
   key: string;
   value: unknown;
@@ -42,6 +63,9 @@ export class LocalDb extends Dexie {
   entries!: Table<Entry, string>;
   entry_items!: Table<EntryItem, string>;
   settings!: Table<Settings, string>;
+  media!: Table<Media, string>;
+  blobs!: Table<StoredBlob, [string, string]>;
+  media_jobs!: Table<MediaJob, string>;
   outbox!: Table<OutboxItem, number>;
   replies!: Table<Reply, number>;
   meta!: Table<Meta, string>;
@@ -61,13 +85,18 @@ export class LocalDb extends Dexie {
       replies: '++id, thread, msgId',
       meta: 'key',
     });
+    this.version(2).stores({
+      media: 'id, entry_id, note_id, uploader_id',
+      blobs: '[media_id+name], media_id',
+      media_jobs: 'media_id, nextAt',
+    });
   }
 }
 
 export const db = new LocalDb();
 
 export const DATA_TABLES = [
-  'profiles', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'settings',
+  'profiles', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'settings', 'media',
 ] as const;
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

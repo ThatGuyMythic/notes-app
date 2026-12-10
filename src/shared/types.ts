@@ -78,11 +78,58 @@ export interface EntryItem {
   updated_at: string;
 }
 
+export type DisplaySize = 'thumb' | 'medium' | 'large';
+export type ImageFormat = 'avif' | 'webp';
+
+export interface DisplayCopy {
+  w: number;
+  h: number;
+  files: Partial<Record<ImageFormat, { name: string; bytes: number }>>;
+}
+
+export interface Media {
+  id: string;
+  entry_id: string | null;
+  note_id: string | null;
+  uploader_id: string;
+  type: 'image' | 'video';
+  mime: string;
+  position: number;
+  original_name: string;
+  /** Display copies by size, plus "rev" bumped when they are regenerated. */
+  display: Partial<Record<DisplaySize, DisplayCopy>> & { rev?: number };
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  size_bytes: number;
+  display_bytes: number;
+  placeholder: string | null;
+  caption: string | null;
+  lossless: boolean;
+  status: 'pending' | 'ready';
+  created_at: string;
+  updated_at: string;
+}
+
+/** A file attached to a message, before it is processed. */
+export interface MediaDraft {
+  id: string;
+  type: 'image' | 'video';
+  mime: string;
+  original_name: string;
+  size_bytes: number;
+}
+
 export interface Prefs {
   theme?: 'system' | 'light' | 'dark';
   accent?: string;
   base?: 'gray' | 'slate' | 'warm';
   autoOpenFolderId?: string | null;
+  /** Largest single upload, in MB. */
+  uploadLimitMb?: number;
+  imageQuality?: 'standard' | 'high';
+  /** Storage budget shown on the meter, in GB. */
+  storageBudgetGb?: number;
 }
 
 export interface Settings {
@@ -99,10 +146,11 @@ export type SyncedTable =
   | 'note_versions'
   | 'entries'
   | 'entry_items'
-  | 'settings';
+  | 'settings'
+  | 'media';
 
 /** Tables the client may write through apply_batch. */
-export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles';
+export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media';
 
 export type Op =
   | { t: WritableTable; op: 'insert'; row: Record<string, unknown> }

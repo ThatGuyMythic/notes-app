@@ -23,6 +23,10 @@ class FakeBackend implements Backend {
   async signUp() { return { needsConfirmation: false }; }
   async signOut() {}
   async usernameAvailable() { return true; }
+  async accessToken() { return 'tok'; }
+  functionsUrl = '';
+  publicKey = '';
+  async myStorage() { return { originals: 0, display: 0, files: 0 }; }
   async applyBatch(ops: Op[]) {
     if (this.mode === 'offline') throw new BackendError('Failed to fetch', 'network');
     if (this.mode === 'reject') throw new BackendError('A folder named "ideas" already exists', 'rejected');

@@ -32,6 +32,12 @@ export interface Backend {
   /** Rows changed after `since`, oldest first. */
   pull(table: SyncedTable, since: string | null, offset: number, limit: number): Promise<Record<string, unknown>[]>;
   pullDeletions(afterId: number, limit: number): Promise<Deletion[]>;
+  /** The signed-in user's token, for calling server functions. */
+  accessToken(): Promise<string | null>;
+  /** Base URL of server functions. */
+  readonly functionsUrl: string;
+  readonly publicKey: string;
+  myStorage(): Promise<{ originals: number; display: number; files: number }>;
 }
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -52,6 +58,8 @@ function classify(error: { message?: string; code?: string } | null): BackendErr
 
 class SupabaseBackend implements Backend {
   readonly configured = Boolean(url && key);
+  readonly functionsUrl = `${url ?? ''}/functions/v1`;
+  readonly publicKey = key ?? '';
   private sb: SupabaseClient | null = this.configured
     ? createClient(url!, key!, { auth: { persistSession: true, autoRefreshToken: true } })
     : null;
@@ -115,6 +123,19 @@ class SupabaseBackend implements Backend {
     const { data, error } = await q.order('updated_at', { ascending: true }).range(offset, offset + limit - 1);
     if (error) throw classify(error);
     return data ?? [];
+  }
+
+  async accessToken() {
+    if (!this.sb) return null;
+    const { data } = await this.sb.auth.getSession();
+    return data.session?.access_token ?? null;
+  }
+
+  async myStorage() {
+    const { data, error } = await this.client.rpc('my_storage');
+    if (error) throw classify(error);
+    const r = (Array.isArray(data) ? data[0] : data) ?? {};
+    return { originals: Number(r.originals ?? 0), display: Number(r.display ?? 0), files: Number(r.files ?? 0) };
   }
 
   async pullDeletions(afterId: number, limit: number) {

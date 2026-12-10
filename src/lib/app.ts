@@ -3,12 +3,15 @@
 import { backend } from '../services/backend';
 import { folderNameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
 import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
-import type { Entry, Op, Prefs, Side } from '../shared/types';
+import type { Entry, MediaDraft, Op, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
 import { localLookup } from './lookup';
 import { commit, SyncEngine } from './sync';
+import { MediaEngine } from './media/engine';
+import { mediaType, originalName } from './media/plan';
 
 export const sync = new SyncEngine(db, backend);
+export const media = new MediaEngine(db, sync);
 
 let userId: string | null = null;
 export const currentUser = () => userId;
@@ -24,6 +27,13 @@ export function toast(msg: string) {
   toastListeners.forEach((fn) => fn(msg));
 }
 sync.onRejected = toast;
+media.onError = toast;
+let prefsCache: Prefs = {};
+media.getPrefs = () => prefsCache;
+/** Keeps the media engine's copy of settings current (called by the UI). */
+export function setPrefsCache(p: Prefs) {
+  prefsCache = p;
+}
 
 const uuid = () => crypto.randomUUID();
 
@@ -39,6 +49,7 @@ export async function startSession(id: string) {
   await setMeta('userId', id);
   userId = id;
   sync.kick(0);
+  media.kick(1000);
 }
 
 export async function endSession() {
@@ -50,7 +61,10 @@ let wired = false;
 export function wireSyncTriggers() {
   if (wired) return;
   wired = true;
-  window.addEventListener('online', () => sync.kick(0));
+  window.addEventListener('online', () => {
+    sync.kick(0);
+    media.kick(500);
+  });
   window.addEventListener('offline', () => sync.kick(0));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') sync.kick(0);
@@ -68,9 +82,15 @@ export interface View {
   displayedNoteId: string | null;
 }
 
-export async function sendMessage(text: string, ctx: Ctx, view: View) {
+export async function sendMessage(text: string, ctx: Ctx, view: View, files: File[] = []) {
   const e = env();
-  const plan = await planMessage(text, ctx, localLookup(db, e.userId), e);
+  const drafts: (MediaDraft & { file: File })[] = [];
+  for (const file of files) {
+    const type = mediaType(file.type, file.name);
+    if (!type) continue;
+    drafts.push({ id: uuid(), type, mime: file.type || (type === 'image' ? 'image/jpeg' : 'video/mp4'), original_name: originalName(file.name, file.type), size_bytes: file.size, file });
+  }
+  const plan = await planMessage(text, ctx, localLookup(db, e.userId), e, drafts.map(({ file: _f, ...d }) => d));
   if (!plan.ok && !plan.reply) return plan; // empty message
   const msgId = uuid();
   const landedHere = plan.landedNoteId !== undefined && plan.landedNoteId === view.displayedNoteId;
@@ -86,6 +106,7 @@ export async function sendMessage(text: string, ctx: Ctx, view: View) {
   if (plan.ops.length) {
     await commit(db, plan.ops, msgId, replyId);
     sync.kick();
+    if (plan.ok) for (const d of drafts) await media.addOriginal(d, d.file);
   }
   return plan;
 }
@@ -134,7 +155,9 @@ export async function deleteFolder(id: string) {
   const f = await db.folders.get(id);
   if (!f) return 'Folder not found.';
   if (f.is_main) return "The main folder can't be deleted.";
-  return run([{ t: 'folders', op: 'delete', id }]);
+  const r = await run([{ t: 'folders', op: 'delete', id }]);
+  media.markDirty();
+  return r;
 }
 
 export async function renameNote(id: string, title: string) {
@@ -164,7 +187,9 @@ export async function deleteNote(id: string) {
   const n = await db.notes.get(id);
   if (!n) return 'Note not found.';
   if (n.is_central) return "The central note can't be deleted.";
-  return run([{ t: 'notes', op: 'delete', id }]);
+  const r = await run([{ t: 'notes', op: 'delete', id }]);
+  media.markDirty();
+  return r;
 }
 
 export async function editTextEntry(id: string, body: string) {
@@ -196,7 +221,13 @@ export async function editChecklist(entry: Entry, text: string) {
 }
 
 export async function deleteEntry(id: string) {
-  return run([{ t: 'entries', op: 'delete', id }]);
+  const r = await run([{ t: 'entries', op: 'delete', id }]);
+  media.markDirty();
+  return r;
+}
+
+export async function editCaption(entryId: string, caption: string) {
+  return run([{ t: 'entries', op: 'update', row: { id: entryId, body: caption, edited_at: new Date().toISOString() } }]);
 }
 
 export async function setEntrySide(id: string, side: Side) {

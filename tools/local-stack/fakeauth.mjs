@@ -22,6 +22,12 @@ const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
   const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/functions/v1/media')) {
+    const headers = { ...req.headers }; delete headers.host;
+    const up = http.request({ host: 'localhost', port: 8000, path: '/', method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...cors }); r.pipe(res); });
+    up.on('error', (e) => send(res, 502, { message: String(e) }));
+    return req.pipe(up);
+  }
   if (url.pathname.startsWith('/rest/v1')) {
     const headers = { ...req.headers }; delete headers.host;
     const up = http.request({ host: 'localhost', port: 3000, path: req.url.replace('/rest/v1', '') || '/', method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...cors }); r.pipe(res); });

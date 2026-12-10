@@ -22,10 +22,12 @@ export async function collectCascade(d: LocalDb, t: string, id: string): Promise
     for (const f of await d.folders.where('parent_folder_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'folders', f.id)));
   } else if (t === 'notes') {
     for (const v of await d.note_versions.where('note_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'note_versions', v.id)));
+    for (const m of await d.media.where('note_id').equals(id).toArray()) out.push({ t: 'media', row: m });
   } else if (t === 'note_versions') {
     for (const e of await d.entries.where('version_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'entries', e.id)));
   } else if (t === 'entries') {
     for (const i of await d.entry_items.where('entry_id').equals(id).toArray()) out.push({ t: 'entry_items', row: i });
+    for (const m of await d.media.where('entry_id').equals(id).toArray()) out.push({ t: 'media', row: m });
   }
   return out;
 }

@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
+  media, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
@@ -10,7 +10,8 @@ import { folderPath } from '../shared/resolver';
 import type { Folder, Note } from '../shared/types';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
-import { timeLabel, useFolderActivity, useHold, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
+import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
+import { formatBytes } from '../lib/media/plan';
 import { NavButton } from './nav';
 import { useUi } from './ui';
 
@@ -609,6 +610,8 @@ export function SettingsScreen() {
           </select>
         </section>
 
+        <StorageSection />
+
         <section>
           <h4>Sync and storage</h4>
           <p className="setting-row">Status: <b>{!status.online ? 'Offline' : status.syncing ? 'Syncing…' : 'Online'}</b>{status.pending ? ` · ${status.pending} change${status.pending === 1 ? '' : 's'} waiting` : ''}</p>
@@ -644,6 +647,89 @@ export function SettingsScreen() {
         <p className="muted small center">Stage 1 build</p>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Storage: meter, limits, quality, regenerate
+
+function StorageSection() {
+  const prefs = usePrefs();
+  const status = useMediaStatus();
+  const [server, setServer] = useState<{ originals: number; display: number; files: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const waiting = useLiveQuery(async () => {
+    const jobs = await db.media_jobs.toArray();
+    const rows = await db.media.bulkGet(jobs.map((j) => j.media_id));
+    return rows.reduce((n, m) => n + (m && m.status !== 'ready' ? m.size_bytes : 0), 0);
+  }, []);
+  const mine = useLiveQuery(async () => {
+    const me = currentUser();
+    return me ? db.media.where('uploader_id').equals(me).filter((m) => m.status === 'ready').primaryKeys() : [];
+  }, []);
+  useEffect(() => {
+    backend.myStorage().then(setServer, (e) => setErr(navigator.onLine ? (e as Error).message : 'Connect to see your storage.'));
+  }, [status.working]);
+
+  const set = async (patch: Parameters<typeof savePrefs>[0]) => {
+    const e = await savePrefs(patch);
+    if (e) toast(e);
+  };
+  const budget = prefs.storageBudgetGb * 1024 ** 3;
+  const used = (server?.originals ?? 0) + (server?.display ?? 0);
+  const pct = budget ? used / budget : 0;
+  const level = pct >= 1 ? 'over' : pct >= 0.8 ? 'near' : 'ok';
+  const w = (n: number) => `${Math.min(100, (n / Math.max(budget, used, 1)) * 100)}%`;
+
+  return (
+    <section>
+      <h4>Photos and videos</h4>
+      <div className="meter" aria-label="Storage used">
+        <span className="meter-orig" style={{ width: w(server?.originals ?? 0) }} />
+        <span className="meter-disp" style={{ width: w(server?.display ?? 0) }} />
+      </div>
+      <div className="meter-legend">
+        <span><i className="dot-orig" /> Originals {formatBytes(server?.originals ?? 0)}</span>
+        <span><i className="dot-disp" /> Display copies {formatBytes(server?.display ?? 0)}</span>
+      </div>
+      <p className={`setting-row meter-total ${level}`}>
+        {server ? `${formatBytes(used)} of ${prefs.storageBudgetGb} GB used (${server.files} item${server.files === 1 ? '' : 's'})` : err ?? 'Checking…'}
+        {level === 'near' && ' · getting close to your budget'}
+        {level === 'over' && ' · over your budget — the next GB costs about $0.015 a month'}
+      </p>
+      {(waiting ?? 0) > 0 && <p className="setting-row muted">{formatBytes(waiting ?? 0)} waiting to upload</p>}
+      {status.failed > 0 && <p className="setting-row muted">{status.failed} item{status.failed === 1 ? '' : 's'} will retry{status.lastError ? `: ${status.lastError}` : ''}</p>}
+
+      <label className="setting-label" htmlFor="budget">Storage budget (warns at 80%)</label>
+      <select id="budget" className="field" value={prefs.storageBudgetGb} onChange={(e) => set({ storageBudgetGb: Number(e.target.value) })}>
+        {[5, 10, 25, 50, 100, 250].map((g) => <option key={g} value={g}>{g} GB{g === 10 ? ' (free tier)' : ''}</option>)}
+      </select>
+      <label className="setting-label" htmlFor="limit">Largest single upload</label>
+      <select id="limit" className="field" value={prefs.uploadLimitMb} onChange={(e) => set({ uploadLimitMb: Number(e.target.value) })}>
+        {[25, 100, 250, 500, 1000, 2000].map((m) => <option key={m} value={m}>{m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>)}
+      </select>
+      <label className="setting-label">Display copy quality</label>
+      <div className="seg">
+        {(['standard', 'high'] as const).map((q) => (
+          <button key={q} className={prefs.imageQuality === q ? 'on' : ''} onClick={() => set({ imageQuality: q })}>
+            {q === 'standard' ? 'Standard' : 'High'}
+          </button>
+        ))}
+      </div>
+      <p className="setting-row muted small">Originals are always kept untouched. Display copies are the smaller versions shown in chats.</p>
+      <div className="row-buttons left">
+        <button
+          className="btn"
+          disabled={!mine?.length || status.working > 0}
+          onClick={async () => {
+            await media.regenerate(mine as string[]);
+            toast(`Making new display copies for ${mine!.length} item${mine!.length === 1 ? '' : 's'}…`);
+          }}
+        >
+          {status.working > 0 ? `Working on ${status.working}…` : 'Regenerate display copies'}
+        </button>
+      </div>
+    </section>
   );
 }
 
