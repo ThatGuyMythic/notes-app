@@ -8,6 +8,7 @@ import type { SizePlan } from './plan';
 export interface WorkRequest {
   id: number;
   source: Blob | ImageBitmap;
+  mime: string;
   sizes: SizePlan[] | null; // null: plan from the decoded size
   isVideo: boolean;
   lossless: boolean;
@@ -53,9 +54,43 @@ function toBase64(buf: ArrayBuffer) {
   return btoa(s);
 }
 
+const isHeic = (mime: string) => /image\/hei[cf]/i.test(mime);
+
+/** HEIC/HEIF (common on phones) that the browser can't open itself: decode with libheif (loaded only when needed). */
+async function decodeHeic(blob: Blob): Promise<ImageBitmap> {
+  const { default: factory } = await import('libheif-js/libheif-wasm/libheif-bundle.mjs');
+  const libheif = factory();
+  const decoder = new libheif.HeifDecoder();
+  const images = decoder.decode(new Uint8Array(await blob.arrayBuffer()));
+  if (!images?.length) throw new Error('UNDECODABLE: not a readable HEIC image');
+  const image = images[0];
+  const width = image.get_width();
+  const height = image.get_height();
+  const data = await new Promise<ImageData>((resolve, reject) => {
+    image.display({ data: new Uint8ClampedArray(width * height * 4), width, height }, (out: ImageData | null) =>
+      out ? resolve(new ImageData(new Uint8ClampedArray(out.data), width, height)) : reject(new Error('UNDECODABLE: HEIC decode failed')),
+    );
+  });
+  images.forEach((i: { free?: () => void }) => i.free?.());
+  return createImageBitmap(data);
+}
+
+async function decode(source: Blob | ImageBitmap, mime: string): Promise<ImageBitmap> {
+  if (!(source instanceof Blob)) return source;
+  try {
+    return await createImageBitmap(source, { imageOrientation: 'from-image' });
+  } catch (e) {
+    if (isHeic(mime) || isHeic(source.type)) return decodeHeic(source);
+    // some phones label HEIC files oddly: sniff the "ftyp" box
+    const head = new Uint8Array(await source.slice(4, 12).arrayBuffer());
+    const brand = String.fromCharCode(...head);
+    if (/^ftyp(heic|heix|hevc|mif1|msf1)/.test(brand)) return decodeHeic(source);
+    throw new Error(`UNDECODABLE: ${e instanceof Error ? e.message : 'this image format cannot be read here'}`);
+  }
+}
+
 async function work(req: WorkRequest): Promise<WorkResult> {
-  const bitmap =
-    req.source instanceof Blob ? await createImageBitmap(req.source, { imageOrientation: 'from-image' }) : req.source;
+  const bitmap = await decode(req.source, req.mime);
   const { planSizes } = await import('./plan');
   const sizes = req.sizes ?? planSizes(bitmap.width, bitmap.height, req.isVideo);
   const copies: WorkResult['copies'] = [];

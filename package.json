@@ -16,6 +16,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
+    "libheif-js": "^1.23.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

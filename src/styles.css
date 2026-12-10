@@ -342,3 +342,4 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .dot-disp { background: color-mix(in srgb, var(--accent) 45%, #9aa5b1); }
 .meter-total.near { color: #c98a1a; }
 .meter-total.over { color: var(--danger); }
+.no-preview { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 12px; text-align: center; padding: 8px; }

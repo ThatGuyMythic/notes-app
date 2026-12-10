@@ -30,8 +30,15 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/libheif*'],
         // encoders are big: fetched the first time a photo is sent, then kept for offline
         runtimeCaching: [
+          {
+            // the HEIC decoder (2 MB) loads only for HEIC photos
+            urlPattern: ({ url }) => /\/assets\/libheif[^/]*\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'decoders', expiration: { maxEntries: 4 } },
+          },
           {
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
             handler: 'CacheFirst',

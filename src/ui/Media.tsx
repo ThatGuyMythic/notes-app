@@ -51,6 +51,12 @@ function Tile({ m, size, onOpen, more }: { m: Media; size: DisplaySize; onOpen()
       style={m.placeholder ? { backgroundImage: `url(${m.placeholder})` } : undefined}
     >
       {src && <img src={src} alt="" draggable={false} className={loaded ? 'in' : ''} onLoad={() => setLoaded(true)} />}
+      {!src && m.status === 'ready' && !m.display?.thumb && (
+        <span className="no-preview">
+          <Icon name={m.type === 'video' ? 'play' : 'note'} />
+          No preview · tap to download
+        </span>
+      )}
       {m.type === 'video' && (
         <span className="video-badge">
           <Icon name="play" size={14} />
@@ -263,7 +269,9 @@ function ZoomImage({ m, onSwipe }: { m: Media; onSwipe(d: number): void }) {
           style={{ transform: `translate(${t.x}px, ${t.y}px) scale(${t.s})` }}
         />
       ) : (
-        <div className="viewer-wait">{m.status === 'ready' ? 'Loading…' : 'This photo is still uploading.'}</div>
+        <div className="viewer-wait">
+          {m.status !== 'ready' ? 'This photo is still uploading.' : m.display?.thumb ? 'Loading…' : "This file can't be previewed here. Use ⬇ to download the original."}
+        </div>
       )}
     </div>
   );

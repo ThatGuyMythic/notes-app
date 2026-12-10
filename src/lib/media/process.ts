@@ -84,7 +84,7 @@ export async function processMedia(
     durationMs = f.durationMs;
     size = { width: f.width, height: f.height };
   }
-  const r = await runWorker({ source, sizes: null, isVideo, lossless, quality: QUALITY[quality] });
+  const r = await runWorker({ source, mime: info.mime, sizes: null, isVideo, lossless, quality: QUALITY[quality] });
 
   const files: ProcessedFile[] = [];
   const display: Media['display'] = { rev: info.rev };

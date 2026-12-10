@@ -148,7 +148,16 @@ export class MediaEngine {
       }
       const rev = (m.display?.rev ?? 0) + (stage === 'regenerate' ? 1 : 0);
       const quality = this.getPrefs().imageQuality ?? 'standard';
-      const out = await processMedia(original, { type: m.type, mime: m.mime, name: m.original_name, rev }, quality);
+      let out: Awaited<ReturnType<typeof processMedia>>;
+      try {
+        out = await processMedia(original, { type: m.type, mime: m.mime, name: m.original_name, rev }, quality);
+      } catch (e) {
+        // a file this device can't read still gets uploaded: the original is kept,
+        // it just has no preview (download works from the viewer)
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/UNDECODABLE|can't be read|Timed out reading/.test(msg)) throw e;
+        out = { files: [], patch: { display: { rev }, width: null, height: null, duration_ms: null, placeholder: null, lossless: false, display_bytes: 0 } };
+      }
       const now = new Date().toISOString();
       await d.transaction('rw', d.blobs, async () => {
         // old display copies of this item go; the new ones replace them
