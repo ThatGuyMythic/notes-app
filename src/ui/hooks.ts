@@ -61,22 +61,20 @@ export function useTypingFocus() {
 }
 
 /**
- * Hold gesture: fires after ~450 ms without moving. Returns props to spread
- * on the element. While the finger is down the element gets data-pressing
- * (it slowly sinks); when the hold fires it gets data-held (a short pop).
+ * Hold gesture: fires after HOLD_MS without moving. Returns props to spread
+ * on the element. Nothing changes while the finger is down (so nothing looks
+ * like it's opening before it does); when the hold fires it gets data-held (a short pop).
  * A normal tap still calls onTap.
  */
 /** How long a press must last to open a hold menu. */
 export const HOLD_MS = 300;
-/** Letting go after this long (once the press has visibly started) still opens it. */
-const HOLD_ENOUGH_MS = 180;
+
 
 export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHold?: boolean } = {}) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
   const firedAt = useRef(0);
-  const downAt = useRef(0);
   const [pressing, setPressing] = useState(false);
   const [popped, setPopped] = useState(false);
   const clear = () => {
@@ -102,9 +100,8 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
     }
     held.current = false;
     start.current = { x: e.clientX, y: e.clientY };
-    downAt.current = Date.now();
     if (timer.current) clearTimeout(timer.current);
-    setPressing(true);
+    // nothing changes on screen while holding; it pops only once the menu really opens
     timer.current = setTimeout(() => {
       timer.current = null;
       fire();
@@ -113,13 +110,7 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   const onPointerMove = (e: React.PointerEvent) => {
     if (timer.current && start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) clear();
   };
-  const onPointerUp = (e?: React.PointerEvent) => {
-    // released just before the menu opened (the press was already showing): open it anyway
-    if (timer.current && e?.type === 'pointerup' && Date.now() - downAt.current >= HOLD_ENOUGH_MS) {
-      clear();
-      fire();
-      return;
-    }
+  const onPointerUp = () => {
     if (timer.current) clear();
   };
   const onClick = (e: React.MouseEvent) => {
