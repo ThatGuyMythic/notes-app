@@ -85,8 +85,9 @@ with sync_playwright() as p:
     A.screenshot(path=f'/tmp/s7_members_{SIZE}.png')
     A.keyboard.press('Escape'); A.wait_for_timeout(300)
     sync(B)
-    B.locator('.bubble', has_text='pack sunscreen').click(button='right'); B.wait_for_timeout(300); B.locator('.sheet button', has_text='Delete').click(); B.wait_for_timeout(300); B.locator('.sheet button.danger').last.click(); B.wait_for_timeout(2500)
-    print('B delete refused, still on server:', psql("select count(*) from public.entries where body='pack sunscreen'"), '| B toast:', B.locator('.toast').last.inner_text() if B.locator('.toast').count() else None, '| back on screen:', B.locator('.bubble', has_text='pack sunscreen').count())
+    B.locator('.bubble', has_text='pack sunscreen').click(button='right'); B.wait_for_timeout(400)
+    print('B delete disabled:', B.locator('.sheet button', has_text='Delete').is_disabled(), '| B edit allowed:', not B.locator('.sheet button', has_text='Edit').is_disabled())
+    B.keyboard.press('Escape'); B.wait_for_timeout(300)
     # B leaves and keeps a copy
     go(B, 'Folders'); B.locator('.row', has_text='trip').first.click(button='right'); B.wait_for_timeout(300)
     B.locator('.sheet button', has_text='Leave folder').click(); B.wait_for_timeout(300); B.locator('.sheet button.danger').last.click(); B.wait_for_timeout(2500)

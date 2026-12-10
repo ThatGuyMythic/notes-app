@@ -1,10 +1,11 @@
-# Notes — chat-style personal notes app
+# Kitt — chat-style personal notes app
 
-Stages 1–5 of 10: accounts, row-level security, nested folders, notes, central notes,
+Stages 1–7 of 10: accounts, row-level security, nested folders, notes, central notes,
 bubbles, checklists, the home chat and composer, hold menus, side flip,
 offline-first storage with a sync queue, offline search, basic theming (1);
 photos and videos (2); pins, undo, export and backups (3); note versions (4);
-dates, calendar, inline links, reminders and web push (5).
+dates, calendar, inline links, reminders and web push (5); whiteboards and the Links tab (6);
+friends and shared folders (7).
 
 Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
 7 friends and shared folders (plus a weekly full-database backup to R2) · 8 quick capture,
@@ -137,11 +138,13 @@ npm run build                # production build in dist/
 - `tests/db/rls.test.ts` – runs the real migration in an in-process Postgres (PGlite) and checks that
   one user can never read or write another user's rows, plus main/central protection and naming.
 - `tests/db/naming-parity.test.ts` – the app and the database agree on every naming rule.
+- `tests/db/sharing.test.ts` – friends, invites, per-person permissions, moves out of a share,
+  edit locks, offline edit conflicts, leaving/removing (with a full copy), and that a stranger can
+  read nothing in any table even after two others share.
 
 - `tests/undo.test.ts`, `tests/export.test.ts`, `tests/versions.test.ts` – stages 3 and 4.
 - `tests/dates.test.ts`, `tests/reminders.test.ts` – date lines, calendar maths, when reminders fire, quiet hours.
 
-Shared-folder permission tests arrive with stage 7.
 
 ## How sync works (short)
 
@@ -160,15 +163,14 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
   existing folder name; otherwise it's ordinary text (so "I love *stars" stays a message).
 - The side-flip button is "sticky": the side stays until you flip again.
 - Replies to messages are kept on the device that sent them (they are not synced).
-- `undo`, `pin`, `~versions`, dates, media, whiteboards, links, friends and sharing reply
-  "arrives in stage N" and save nothing.
 
 ## Stage 3 notes and decisions
 
 - Undo keeps a short log on the device (what each message created) and deletes those rows,
   instead of soft-delete timestamps on the server. Same result, less database work.
-- The weekly server backup was dropped for now (owner's choice); a full-database backup to R2
-  is planned before friends join (stage 7). "Back up now" covers one person's own data.
+- The weekly server backup was dropped for now (owner's choice). A weekly full-database backup
+  to R2 was discussed for stage 7; it isn't in the spec, so it waits for the owner's OK.
+  "Back up now" covers one person's own data.
 - Keep-alive: a separate Cloudflare Worker (`tools/keepalive/worker.js`) on a daily Cron Trigger
   calls `keep_alive()` with the public key.
 
@@ -201,3 +203,41 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - `src/shared/{dates,links,reminders}.ts` are copied into `supabase/functions/notify/_shared` by
   `node tools/sync-shared.mjs`; a test fails if the copies drift.
 - iPhone: web push needs "Add to Home Screen" first; the app shows how.
+
+## Stage 6 notes and decisions
+
+- **Whiteboards** use Excalidraw, loaded only when a board is opened (it's large), and save 1.5 s
+  after the last change, plus when leaving. The board, a small preview and its text (for search)
+  are stored in `whiteboards`; pictures dropped on a board are ordinary photo rows, so they sync,
+  export and count against storage like any other photo. A board is created with the Whiteboard
+  button (no `%` symbol, owner's choice). Whiteboard stickies show their drawing.
+- **Links tab**: saved links live in their own folders (`link_folders`, `saved_links`), owner-only.
+  Published Google Docs/Sheets open inside the app; other sites open in the browser (most sites
+  refuse to be shown inside another app). "Share into a note" adds a link bubble.
+- The offline cache leaves the whiteboard code out (it's fetched the first time a board opens and
+  kept after that), which keeps the install small (about 1.1 MB).
+
+## Stage 7 notes and decisions
+
+- **Friends** by exact username. Asking someone who already asked you accepts. Profiles are only
+  visible to yourself, friends (and people you've asked) and people you share a folder with.
+- **Any folder** can be shared, including a sub-folder on its own (owner's choice); the main
+  folder can't. Up to 20 people per folder (`app_status.max_members`). Only friends can be invited.
+- Joining gives add, edit and delete by default; the folder's owner can switch each off per person,
+  and can let someone invite. Only the owner renames, moves or deletes the shared folder itself;
+  everyone can give it their own name (only they see it — a clash becomes "trip group").
+- Things can't be moved out of a shared folder (the others would lose them).
+- **Leaving** — or being removed by the owner, or the owner stopping sharing — gives that person a
+  full copy of the folder as it is (owner's choice: "they keep a copy"), photos and videos included
+  (their files are copied in storage on that person's next sync). Sub-folders they made inside the
+  shared folder stay there with the owner.
+- In shared folders bubbles sit on their author's side with names above other people's, and the
+  flip button is hidden. Editing a bubble holds a lock (2 minutes without activity frees it). An
+  edit made offline to a bubble someone else changed meanwhile is added as a new bubble, so
+  nothing is lost.
+- In shared folders a note title may match a folder name (the database only checks titles within
+  the folder there); the app still applies the stricter rule when you name things.
+- Notifications: friend requests, invites, someone joining or leaving.
+- **Look**: Kitt name and logo; glossy buttons, frosted bars, spring animations; folder icons are
+  glossy tiles with a pattern of their own; folders and sticky notes take any color.
+

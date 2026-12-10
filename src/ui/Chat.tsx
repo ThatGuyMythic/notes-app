@@ -14,7 +14,7 @@ import { Composer } from './Composer';
 import { timeLabel, useHold, usePrefs } from './hooks';
 import { MediaGroup } from './Media';
 import { Sheet, useUi } from './ui';
-import type { ViewFolder } from '../lib/folders';
+import { permIn, type ViewFolder } from '../lib/folders';
 import { lockEntry, unlockEntry } from '../lib/sharing';
 import { personColor } from './Friends';
 
@@ -76,6 +76,11 @@ export function Chat(p: ChatProps) {
   const me = currentUser();
   // shared folders: bubbles sit on their author's side, with names on others'
   const shared = !!(p.folders.find((f) => f.id === p.folderId) as ViewFolder | undefined)?.shared;
+  const can = useLiveQuery(async () => {
+    if (!shared || !me) return { add: true, edit: true, delete: true };
+    const [fs, ms] = await Promise.all([db.folders.toArray(), db.folder_members.toArray()]);
+    return { add: permIn(p.folderId, 'add', fs, ms, me), edit: permIn(p.folderId, 'edit', fs, ms, me), delete: permIn(p.folderId, 'delete', fs, ms, me) };
+  }, [shared, p.folderId, me]) ?? { add: true, edit: true, delete: true };
   const authors = useLiveQuery(async () => (shared ? new Map((await db.profiles.toArray()).map((x) => [x.id, x.display_name || x.username])) : new Map<string, string>()), [shared]);
 
   // editing a bubble in a shared folder holds a lock so two people don't clash
@@ -167,7 +172,7 @@ export function Chat(p: ChatProps) {
     const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
     const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
-      ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', run: () => startEditing(e) }]),
+      ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', disabled: !can.edit, hint: can.edit ? undefined : 'not allowed here', run: () => startEditing(e) }]),
       ...ds.map((d) => ({
         label: `Remove date ${describeDate(d, todayStr())}`,
         run: async () => {
@@ -185,6 +190,8 @@ export function Chat(p: ChatProps) {
       {
         label: 'Delete',
         danger: true,
+        disabled: !can.delete,
+        hint: can.delete ? undefined : 'not allowed here',
         run: async () => {
           if (await ui.confirm('This bubble will be deleted permanently.')) await report(await deleteEntry(e.id));
         },

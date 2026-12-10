@@ -64,15 +64,3 @@ export function permIn(folderId: string, perm: Perm, folders: Folder[], members:
   // nothing found locally (still syncing): let the server decide
   return true;
 }
-
-/** The folder at the top of a share that contains folderId (or null if not shared). */
-export function shareRootOf(folderId: string, folders: ViewFolder[]): ViewFolder | null {
-  const byId = new Map(folders.map((f) => [f.id, f]));
-  let cur = byId.get(folderId);
-  let top: ViewFolder | null = null;
-  for (let i = 0; cur && i < 64; i++) {
-    if (cur.is_shared || cur.joined) top = cur;
-    cur = cur.parent_folder_id ? byId.get(cur.parent_folder_id) : undefined;
-  }
-  return top;
-}
