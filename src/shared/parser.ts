@@ -66,6 +66,9 @@ export function parseContent(all: string[]): Content | { error: string } {
   // "@..." lines are dates; any words after the date stay as text
   const dates: DateSpec[] = [];
   const lines: string[] = [];
+  // in a long message (pasted text, say) an "@..." line that isn't a date is just text;
+  // in a short typed one it's probably a typo in a date, so say so
+  const prose = all.filter((l) => l.trim() !== '').length >= 6;
   for (const l of all) {
     const at = AT.exec(l);
     if (!at) {
@@ -73,7 +76,13 @@ export function parseContent(all: string[]): Content | { error: string } {
       continue;
     }
     const r = parseDateLine(at[1]);
-    if ('error' in r) return r;
+    if ('error' in r) {
+      if (prose) {
+        lines.push(l);
+        continue;
+      }
+      return r;
+    }
     dates.push(r.spec);
     if (r.rest) lines.push(r.rest);
   }
@@ -96,9 +105,9 @@ function parseLines(lines: string[]): Content | { error: string } {
 
   const others = body.filter((l) => !DASH.test(l) && l.trim() !== '');
   const nameLines = body.slice(0, firstDash).filter((l) => l.trim() !== '');
-  if (others.length !== nameLines.length || nameLines.length > 1) {
-    return { error: 'A checklist message can only have a list name and "- item" lines.' };
-  }
+  // "- " lines mixed with other text (a pasted document, notes with bullets) stay as one text bubble;
+  // only "list name" + "- item" lines make a checklist
+  if (others.length !== nameLines.length || nameLines.length > 1) return { text: body.join('\n'), list: null };
   if (nameLines.length === 0) {
     return { error: 'A checklist needs a list name on the line before the first "- item".' };
   }
@@ -110,8 +119,10 @@ function parseLines(lines: string[]): Content | { error: string } {
   return { text: null, list: { name: nameLines[0].trim(), items } };
 }
 
-function splitCommand(line: string): { command: CommandKind; before: string | null; name: string } | null {
+function splitCommand(line: string, long = false): { command: CommandKind; before: string | null; name: string } | null {
   const first = line[0];
+  // in a long pasted document, "# Heading" / "* bullet" (a symbol then a space) is Markdown, not a command
+  if (long && first in SYMBOL && /^\S\s+\S/.test(line)) return null;
   if (first in SYMBOL) return { command: SYMBOL[first], before: null, name: unwrap(line.slice(1)) };
   // "X #Y", "X *Y", "X ~Y": the earliest " #", " *" or " ~" splits (names can't contain them)
   let best = -1;
@@ -185,7 +196,8 @@ export function parseMessage(raw: string, mode: ParseMode): Parsed {
     return { kind: 'merge', content: { text: text.trim() ? text : null, list: null, ...(dates.length ? { dates } : {}) } };
   }
 
-  const cmd = splitCommand(line1);
+  const long = lines.filter((l) => l.trim() !== '').length >= 6;
+  const cmd = splitCommand(line1, long);
 
   if (mode === 'home') {
     if (cmd) {

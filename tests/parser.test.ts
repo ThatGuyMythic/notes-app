@@ -48,7 +48,8 @@ describe('parser: home chat / texting number', () => {
     });
     // as a whole message, line 1 is the list name
     expect(home('groceries\n- milk')).toMatchObject({ kind: 'target', error: expect.any(String), whole: { list: { name: 'groceries', items: ['milk'] } } });
-    expect(home('groceries\nhello\nweekly\n- milk')).toMatchObject({ error: expect.any(String), whole: { error: expect.any(String) } });
+    // text mixed with "- " lines is one text bubble, not a broken checklist
+    expect(home('groceries\nhello\nweekly\n- milk')).toMatchObject({ content: { text: 'hello\nweekly\n- milk', list: null } });
   });
 
   it('undo, pin, unpin', () => {
@@ -97,5 +98,24 @@ describe('parser: inside a folder or note', () => {
     expect(inline('+')).toMatchObject({ kind: 'error' });
     // "- item" lines need no list name when merging
     expect(inline('+- eggs\n- milk')).toEqual({ kind: 'merge', content: { text: '- eggs\n- milk', list: null } });
+  });
+});
+
+describe('pasted documents', () => {
+  const doc = '# Project: notes app\n\n## Overview\nA chat-style app.\n- one\n- two\n\n### Home\n@ mentions are fine\n* bullet';
+  it('a pasted Markdown document is one text bubble, wherever it is pasted', () => {
+    expect(inline(doc)).toMatchObject({ kind: 'content', content: { text: doc, list: null } });
+    expect(home(doc)).toMatchObject({ kind: 'target', whole: { text: doc, list: null } });
+  });
+  it('in a long paste, "# " and "* " with a space are headings and bullets, not commands', () => {
+    expect(inline('# Heading\na\nb\nc\nd\ne')).toMatchObject({ kind: 'content', content: { text: '# Heading\na\nb\nc\nd\ne' } });
+    expect(home('# big ideas')).toMatchObject({ kind: 'createFolder', name: 'big ideas' });
+    expect(inline('#ideas')).toMatchObject({ kind: 'createFolder', name: 'ideas' });
+    expect(inline('*plan')).toMatchObject({ kind: 'createNote', title: 'plan' });
+  });
+  it('a real checklist and a lone bad date still behave as before', () => {
+    expect(inline('Groceries\n- milk\n- eggs')).toMatchObject({ content: { list: { name: 'Groceries', items: ['milk', 'eggs'] } } });
+    expect(inline('@banana')).toMatchObject({ kind: 'error' });
+    expect(inline('dentist\n@12/25')).toMatchObject({ content: { text: 'dentist', dates: [expect.anything()] } });
   });
 });
