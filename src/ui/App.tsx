@@ -116,6 +116,7 @@ function AuthScreen({ expired }: { expired: boolean }) {
   const [waiting, setWaiting] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [msg, setMsg] = useState<string | null>(
@@ -211,8 +212,24 @@ function AuthScreen({ expired }: { expired: boolean }) {
         <button type="button" className={mode === 'in' ? 'on' : ''} onClick={() => setMode('in')}>Sign in</button>
         <button type="button" className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')}>Create account</button>
       </div>
-      <input className="field" type="email" autoComplete="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      <input className="field" type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+      <input className="field" type="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+      <div className="pw-field">
+        <input
+          className="field"
+          type={showPw ? 'text' : 'password'}
+          autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        <button type="button" className="pw-toggle" onClick={() => setShowPw((v) => !v)} aria-label={showPw ? 'Hide password' : 'Show password'}>
+          {showPw ? 'Hide' : 'Show'}
+        </button>
+      </div>
       {mode === 'up' && (
         <>
           <input className="field" placeholder="Username (friends add you by this)" autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} required />

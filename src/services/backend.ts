@@ -162,7 +162,12 @@ class SupabaseBackend implements Backend {
   }
 
   async signIn(email: string, password: string) {
-    const { error } = await this.client.auth.signInWithPassword({ email, password });
+    email = email.trim().toLowerCase();
+    let { error } = await this.client.auth.signInWithPassword({ email, password });
+    // phones sometimes add a space after a suggested word: try again without it
+    if (error && /invalid login credentials/i.test(error.message) && password.trim() !== password) {
+      ({ error } = await this.client.auth.signInWithPassword({ email, password: password.trim() }));
+    }
     if (error) {
       const msg = /invalid login credentials/i.test(error.message)
         ? 'That email and password don’t match. Check for a typo or a saved password your phone filled in, or tap “Forgot password?” to set a new one.'
