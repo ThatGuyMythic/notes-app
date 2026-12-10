@@ -19,8 +19,10 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        background_color: '#f2f3f5',
-        theme_color: '#f2f3f5',
+        // Android paints the strip by the keyboard and the gesture bar of the installed app
+        // in these (they can't follow the in-app theme), so they're dark rather than white
+        background_color: '#15171a',
+        theme_color: '#15171a',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

@@ -372,9 +372,6 @@ export function HomeScreen() {
           {q && <button className="icon-btn small" aria-label="Clear search" onClick={() => setQ('')}><Icon name="close" size={16} /></button>}
         </div>
         <SyncDot />
-        <button className="icon-btn" aria-label="Notifications" onClick={() => ui.actions('Notifications', [{ label: 'Nothing yet — reminders and invites arrive in stages 5 and 7.', disabled: true, run: () => {} }])}>
-          <Icon name="bell" />
-        </button>
         <BellButton />
         <NavButton />
       </header>
