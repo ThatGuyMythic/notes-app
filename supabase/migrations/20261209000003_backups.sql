@@ -40,5 +40,5 @@ stable
 security definer
 set search_path = ''
 as $$ select pg_database_size(current_database()); $$;
-revoke all on function public.db_size() from public;
+revoke all on function public.db_size() from public, anon;
 grant execute on function public.db_size() to authenticated;
