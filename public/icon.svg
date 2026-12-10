@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#5aa9e6"/><rect x="14" y="20" width="56" height="32" rx="8" fill="#fff"/><rect x="32" y="56" width="54" height="26" rx="8" fill="#d6eafa"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Kitt: a cool raccoon in a hat and shades, from the owner's sketch -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7cc3f5"/>
+      <stop offset="1" stop-color="#3d8bd6"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b3138"/>
+      <stop offset="1" stop-color="#14171b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- fur: head with a shaggy chin -->
+  <path fill="#f4f6f8" d="M118 262c0-62 62-96 138-96s138 34 138 96v70l-10 22 12 18-22 14 8 24-26 4 2 26-26-10-10 24-20-18-18 22-14-22-22 20-12-24-24 12-4-24-26 6 6-24-24-10 14-20-18-16 14-18-10-24z"/>
+  <!-- hat -->
+  <path fill="#1d2127" d="M166 172l10-82c2-14 12-22 26-22h108c14 0 24 8 26 22l10 82z"/>
+  <rect x="104" y="156" width="304" height="42" rx="21" fill="#1d2127"/>
+  <rect x="128" y="166" width="256" height="9" rx="4.5" fill="#3d8bd6"/>
+  <!-- shades -->
+  <rect x="122" y="214" width="124" height="80" rx="22" fill="url(#lens)"/>
+  <rect x="266" y="214" width="124" height="80" rx="22" fill="url(#lens)"/>
+  <path d="M240 232q16-12 32 0" stroke="#1d2127" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <path d="M146 236l32-12M150 262l60-26M296 236l32-12M300 262l60-26" stroke="#fff" stroke-opacity="0.45" stroke-width="9" stroke-linecap="round"/>
+  <!-- snout and nose -->
+  <path fill="#dfe4ea" d="M212 300c4-14 22-20 44-20s40 6 44 20l6 40c2 24-22 40-50 40s-52-16-50-40z"/>
+  <ellipse cx="256" cy="322" rx="26" ry="20" fill="#1d2127"/>
+  <ellipse cx="248" cy="316" rx="7" ry="4" fill="#fff" fill-opacity="0.5"/>
+  <!-- gloss -->
+  <path d="M0 116A116 116 0 0 1 116 0h280a116 116 0 0 1 116 116v80C380 236 132 236 0 196z" fill="url(#gloss)"/>
+</svg>

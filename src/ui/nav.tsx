@@ -122,7 +122,7 @@ export function Sidebar() {
     });
   return (
     <aside className="sidebar" aria-label="Navigation">
-      <div className="sidebar-title">Notes</div>
+      <div className="sidebar-title"><img src="/icon.svg" alt="" width="28" height="28" />Kitt</div>
       <nav className="sidebar-tabs">
         {TABS.map((t) => (
           <button key={t.label} className={same(t.route, root) && ui.stack.length === 1 ? 'on' : ''} onClick={() => ui.reset(t.route)}>

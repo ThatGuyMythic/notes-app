@@ -162,7 +162,7 @@ Deno.serve(async (req) => {
       if (!who?.user) return json({ error: 'Not signed in' }, 401);
       const { data: subs } = await sb.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth').eq('user_id', who.user.id);
       if (!subs?.length) return json({ error: 'No devices have notifications turned on yet.' }, 404);
-      const r = await pushTo(sb, subs as Sub[], { title: 'Notes', body: 'Notifications work on this device.', route: { name: 'home' }, kind: 'system' });
+      const r = await pushTo(sb, subs as Sub[], { title: 'Kitt', body: 'Notifications work on this device.', route: { name: 'home' }, kind: 'system' });
       return json({ devices: subs.length, delivered: r.delivered });
     }
     const secret = (await getConfig()).cronSecret;

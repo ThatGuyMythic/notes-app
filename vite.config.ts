@@ -13,9 +13,9 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Notes',
-        short_name: 'Notes',
-        description: 'Chat-style notes',
+        name: 'Kitt',
+        short_name: 'Kitt',
+        description: 'Kitt — chat-style notes',
         start_url: '/',
         scope: '/',
         display: 'standalone',

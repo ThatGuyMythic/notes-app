@@ -162,7 +162,7 @@ export function InstallHint() {
   return (
     <div className="install-hint">
       <b>Get reminders on your iPhone</b>
-      <span>Tap the Share button <Icon name="share" size={14} /> in Safari, then <b>Add to Home Screen</b>. Open Notes from the home screen and turn notifications on in Settings.</span>
+      <span>Tap the Share button <Icon name="share" size={14} /> in Safari, then <b>Add to Home Screen</b>. Open Kitt from the home screen and turn notifications on in Settings.</span>
       <button
         className="icon-btn small"
         aria-label="Hide"

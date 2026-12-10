@@ -83,7 +83,8 @@ function AuthScreen() {
 
   return (
     <form className="auth" onSubmit={submit}>
-      <h1>Notes</h1>
+      <img className="auth-logo" src="/icon.svg" alt="" width="88" height="88" />
+      <h1>Kitt</h1>
       <div className="seg">
         <button type="button" className={mode === 'in' ? 'on' : ''} onClick={() => setMode('in')}>Sign in</button>
         <button type="button" className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')}>Create account</button>

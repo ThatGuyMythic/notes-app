@@ -87,7 +87,7 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
   if (scope.kind === 'all') {
     folderIds = new Set(folders.map((f) => f.id));
     noteFilter = () => true;
-    name = 'notes-backup';
+    name = 'backup';
   } else if (scope.kind === 'folder') {
     folderIds = new Set([scope.id]);
     for (let grew = true; grew; ) {
@@ -143,7 +143,7 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
   files.push({ name: 'data.json', text: JSON.stringify(data, null, 1) });
   files.push({
     name: 'README.txt',
-    text: `Notes export, ${stamp(data.exported_at)}.\nEach note is a Markdown file inside its folder. Photos and videos are in media/ at full quality.\ndata.json holds everything in a form the app can read back.\n`,
+    text: `Kitt export, ${stamp(data.exported_at)}.\nEach note is a Markdown file inside its folder. Photos and videos are in media/ at full quality.\ndata.json holds everything in a form the app can read back.\n`,
   });
   return { files, name, mediaCount: media.length };
 }
@@ -186,7 +186,7 @@ export async function writeExport(
     }
     if (prog.failed.length) yield { name: 'MISSING.txt', input: `These files could not be downloaded (offline?):\n${prog.failed.join('\n')}\n`, lastModified: now };
   }
-  const filename = `${plan.name}-${now.toISOString().slice(0, 10)}.zip`;
+  const filename = `kitt-${plan.name}-${now.toISOString().slice(0, 10)}.zip`;
   const picker = (window as any).showSaveFilePicker as undefined | ((o: unknown) => Promise<any>);
   if (picker) {
     let handle: any;
