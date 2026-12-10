@@ -32,6 +32,15 @@ export function toast(msg: string) {
   toastListeners.forEach((fn) => fn(msg));
 }
 sync.onRejected = toast;
+// after each sync, copies kept from a shared folder start fetching their files
+let lastSeenSync: string | null = null;
+sync.subscribe(() => {
+  const st = sync.getStatus();
+  if (!st.syncing && st.lastSyncAt && st.lastSyncAt !== lastSeenSync && userId) {
+    lastSeenSync = st.lastSyncAt;
+    void media.adoptCopies(userId);
+  }
+});
 media.onError = toast;
 let prefsCache: Prefs = {};
 media.getPrefs = () => prefsCache;

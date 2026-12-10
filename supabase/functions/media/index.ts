@@ -116,8 +116,9 @@ Deno.serve(async (req) => {
         return json({ urls, expiresIn: READ_TTL });
       }
 
-      // Copy the files of a media row into another row (a copied note version).
-      // The caller must be able to see the source and own the new row; the
+      // Copy the files of a media row into another row (a copied note version, or
+      // the copy someone keeps when they leave a shared folder). The caller must
+      // own the new row and see the source (or the row must be a copy of it); the
       // copies count against the caller's storage.
       case 'copy': {
         const fromId = String(body.fromId ?? '');
@@ -125,8 +126,14 @@ Deno.serve(async (req) => {
         if (!UUID.test(fromId) || !UUID.test(toId) || fromId === toId) return json({ error: 'Bad request' }, 400);
         const { data, error } = await sb.from('media').select('id, uploader_id, original_name, display').in('id', [fromId, toId]);
         if (error) throw error;
-        const src = (data ?? []).find((r) => r.id === fromId) as MediaRow | undefined;
+        let src = (data ?? []).find((r) => r.id === fromId) as MediaRow | undefined;
         const dst = (data ?? []).find((r) => r.id === toId) as MediaRow | undefined;
+        if (!src && dst) {
+          // a copy kept after leaving a shared folder: the database vouches for its source
+          const { data: s, error: e2 } = await sb.rpc('media_copy_source', { p_copy: toId });
+          if (e2) throw e2;
+          src = ((s ?? []) as MediaRow[]).find((r) => r.id === fromId);
+        }
         if (!src || !dst) return json({ error: 'Not found' }, 404);
         if (dst.uploader_id !== userId) return json({ error: 'Only your own copies can be filled' }, 403);
         const names = [...new Set([src.original_name, ...displayNames(src)])].filter((n) => NAME.test(n));

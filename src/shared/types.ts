@@ -30,6 +30,11 @@ export interface FolderMember {
   user_id: string;
   role: 'owner' | 'member';
   display_name: string | null;
+  can_add?: boolean;
+  can_edit?: boolean;
+  can_delete?: boolean;
+  can_invite?: boolean;
+  reminders_opt_out?: boolean;
   updated_at: string;
 }
 
@@ -109,6 +114,8 @@ export interface Media {
   caption: string | null;
   lossless: boolean;
   status: 'pending' | 'ready';
+  /** Set by the server on the copy someone keeps when they leave a shared folder. */
+  copy_of?: string | null;
   created_at: string;
   updated_at: string;
 }

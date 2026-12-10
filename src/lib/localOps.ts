@@ -46,6 +46,12 @@ async function removeFound(d: LocalDb, found: Found[]) {
   }
 }
 
+/** Fields starting with "_" are hints for the server (like _base_body), not columns. */
+function serverOnly(row: Row): Row {
+  if (!Object.keys(row).some((k) => k.startsWith('_'))) return row;
+  return Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('_')));
+}
+
 /** Deletes a row and its children locally (used for server-side deletions too). */
 export async function deleteCascade(d: LocalDb, t: string, id: string) {
   await removeFound(d, await collectCascade(d, t, id));
@@ -64,15 +70,16 @@ export async function applyOps(d: LocalDb, ops: Op[]): Promise<Op[]> {
       const key = keyOf(op.t);
       if (op.op === 'insert') {
         const now = new Date().toISOString();
-        await tbl.put({ updated_at: now, ...op.row });
+        await tbl.put({ updated_at: now, ...serverOnly(op.row) });
         inverse.unshift({ t: op.t, op: 'delete', id: op.row[key] as string });
       } else if (op.op === 'update') {
         const id = op.row[key] as string;
         const before = await tbl.get(id);
         if (!before) continue;
         const undo: Row = { [key]: id };
-        for (const k of Object.keys(op.row)) undo[k] = before[k] ?? null;
-        await tbl.put({ ...before, ...op.row, updated_at: new Date().toISOString() });
+        const row = serverOnly(op.row);
+        for (const k of Object.keys(row)) undo[k] = before[k] ?? null;
+        await tbl.put({ ...before, ...row, updated_at: new Date().toISOString() });
         inverse.unshift({ t: op.t, op: 'update', row: undo });
       } else {
         const found = await collectCascade(d, op.t, op.id);

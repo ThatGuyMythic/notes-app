@@ -85,6 +85,16 @@ export class MediaEngine {
     this.kick(0);
   }
 
+  /** Copies the server made when I left a shared folder: fetch their files into my storage. */
+  async adoptCopies(userId: string) {
+    const rows = await this.d.media.filter((m) => !!m.copy_of && m.uploader_id === userId && m.status !== 'ready').toArray();
+    const fresh = [];
+    for (const m of rows) if (!(await this.d.media_jobs.get(m.id))) fresh.push(m);
+    if (!fresh.length) return;
+    await this.d.media_jobs.bulkPut(fresh.map((m) => ({ media_id: m.id, stage: 'copy' as const, from: m.copy_of!, attempts: 0, nextAt: 0 })));
+    this.kick(0);
+  }
+
   async run() {
     if (this.running) {
       this.again = true;
@@ -255,12 +265,13 @@ export class MediaEngine {
       return 'done';
     }
     const src = await d.media.get(from);
-    if (!src) {
+    const kept = m.copy_of === from; // kept after leaving a folder: the source is on the server only
+    if (!src && !kept) {
       // the source went before its files could be copied
       throw new BackendError('The photo or video it was copied from was deleted', 'rejected');
     }
     // the source must be fully stored, and both rows on the server
-    if (src.status !== 'ready' || (await d.media_jobs.get(from))) return 'wait';
+    if (src && (src.status !== 'ready' || (await d.media_jobs.get(from)))) return 'wait';
     if (!this.online()) return 'wait';
     if ((await this.rowPending(mediaId)) || (await this.rowPending(from))) {
       this.sync.kick(0);

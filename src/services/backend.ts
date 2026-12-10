@@ -47,6 +47,8 @@ export interface Backend {
   notifications(limit: number): Promise<AppNotification[]>;
   unreadCount(): Promise<number>;
   markRead(ids: string[] | 'all'): Promise<void>;
+  /** Calls a server function (friends, sharing, edit locks). */
+  rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
 }
 
 export interface AppNotification {
@@ -72,7 +74,7 @@ function classify(error: { message?: string; code?: string } | null): BackendErr
     return new BackendError(message, 'network');
   }
   if (code === 'PGRST301' || code === 'PGRST302' || /JWT/i.test(raw)) return new BackendError(message, 'auth');
-  if (code === '42501') return new BackendError("You don't have access to that.", 'rejected');
+  if (code === '42501') return new BackendError(/row-level security|permission denied/i.test(raw) ? "You don't have access to that." : message, 'rejected');
   if (code === '23505') return new BackendError('That name was just taken on another device.', 'rejected');
   return new BackendError(message, 'rejected');
 }
@@ -192,6 +194,12 @@ class SupabaseBackend implements Backend {
     if (ids !== 'all') q = q.in('id', ids);
     const { error } = await q;
     if (error) throw classify(error);
+  }
+
+  async rpc<T = unknown>(fn: string, args?: Record<string, unknown>) {
+    const { data, error } = await this.client.rpc(fn, args ?? {});
+    if (error) throw classify(error);
+    return data as T;
   }
 
   async serverStatus() {

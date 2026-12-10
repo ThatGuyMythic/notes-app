@@ -33,6 +33,8 @@ class FakeBackend implements Backend {
   async notifications() { return []; }
   async unreadCount() { return 0; }
   async markRead() {}
+  folderIds: string[] | null = null;
+  async rpc(fn: string) { return (fn === 'my_folder_ids' ? this.folderIds : null) as any; }
   async applyBatch(ops: Op[]) {
     if (this.mode === 'offline') throw new BackendError('Failed to fetch', 'network');
     if (this.mode === 'reject') throw new BackendError('A folder named "ideas" already exists', 'rejected');

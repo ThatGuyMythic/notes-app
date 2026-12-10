@@ -18,7 +18,7 @@ type Listener = () => void;
 
 const PAGE = 1000;
 const OVERLAP_MS = 2 * 60 * 1000;
-const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates', 'whiteboards', 'link_folders', 'saved_links'];
+const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates', 'whiteboards', 'link_folders', 'saved_links'];
 
 /** Writes ops locally and queues them for the server, in one local transaction. */
 /** Writes ops locally and queues them for the server. Returns the ops that would reverse them. */
@@ -185,6 +185,42 @@ export class SyncEngine {
       after = fresh[fresh.length - 1].id;
       await setMeta('cursor:deletions', after);
       if (dels.length < PAGE) break;
+    }
+    await this.checkAccess();
+  }
+
+  /**
+   * Shared folders: memberships are re-read whole (they're few), folders this
+   * person can no longer reach are removed here, and when a folder was newly
+   * shared with them everything is pulled again from the start (its rows are
+   * older than the last pull, so the normal "changed since" pull misses them).
+   */
+  private async checkAccess() {
+    const d = this.d;
+    const ids = await this.backend.rpc<string[] | null>('my_folder_ids');
+    if (!Array.isArray(ids)) return;
+    const members: Record<string, unknown>[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const rows = await this.backend.pull('folder_members', null, offset, PAGE);
+      members.push(...rows.map(normalizeTimes));
+      if (rows.length < PAGE) break;
+    }
+    const reach = new Set(ids);
+    const known = await getMeta<string[]>('access:folders');
+    const ok = await d.transaction('rw', [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox], async () => {
+      if ((await d.outbox.count()) > 0) return false;
+      await d.folder_members.clear();
+      await d.folder_members.bulkPut(members as any);
+      const lost = (await d.folders.toArray()).filter((f) => !reach.has(f.id));
+      for (const f of lost) await deleteCascade(d, 'folders', f.id);
+      return true;
+    });
+    if (!ok) return;
+    const gained = known ? ids.some((id) => !known.includes(id)) : false;
+    await setMeta('access:folders', ids);
+    if (gained) {
+      for (const t of PULL_TABLES) await setMeta(`cursor:${t}`, null);
+      await Promise.all(PULL_TABLES.map((t) => this.pullTable(t)));
     }
   }
 

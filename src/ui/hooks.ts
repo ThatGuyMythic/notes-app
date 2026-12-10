@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { currentUser, media, setPrefsCache, sync } from '../lib/app';
 import { db } from '../lib/db';
-import type { Folder, Prefs } from '../shared/types';
+import type { FolderMember, Prefs } from '../shared/types';
+import { loadViewFolders, type ViewFolder } from '../lib/folders';
 
 export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
@@ -28,11 +29,16 @@ export function useSyncStatus() {
   return useSyncExternalStore(sync.subscribe, sync.getStatus);
 }
 
-export function useMyFolders(): Folder[] | undefined {
+/** Every folder I can reach (mine and shared with me), as I see them. */
+export function useMyFolders(): ViewFolder[] | undefined {
   return useLiveQuery(() => {
     const id = currentUser();
-    return id ? db.folders.where('owner_id').equals(id).toArray() : [];
+    return id ? loadViewFolders(db, id) : [];
   }, []);
+}
+
+export function useFolderMembers(folderId: string | null | undefined): FolderMember[] | undefined {
+  return useLiveQuery(() => (folderId ? db.folder_members.where('folder_id').equals(folderId).toArray() : []), [folderId]);
 }
 
 /** True while any text field has focus (the nav arrow hides then). */
@@ -159,7 +165,7 @@ export function useFolderActivity(): Map<string, FolderActivity> | undefined {
     const id = currentUser();
     if (!id) return new Map();
     const [folders, notes, versions, entries] = await Promise.all([
-      db.folders.where('owner_id').equals(id).toArray(),
+      loadViewFolders(db, id),
       db.notes.toArray(),
       db.note_versions.toArray(),
       db.entries.toArray(),
