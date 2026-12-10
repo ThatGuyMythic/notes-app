@@ -338,7 +338,6 @@ function SyncDot() {
 // ---------------------------------------------------------------------------
 // Home
 
-export function HomeScreen() {
   const ui = useUi();
   const prefs = usePrefs();
   const folders = useMyFolders();
