@@ -162,7 +162,12 @@ export class MediaEngine {
         const urls = await this.store.readUrls([mediaId], true);
         const url = urls[mediaId]?.[m.original_name];
         if (!url) throw new Error('Original not found in storage');
-        const res = await fetch(url);
+        let res: Response;
+        try {
+          res = await fetch(url);
+        } catch (e) {
+          throw new BackendError(`Couldn't reach storage (${String(e)})`, 'network');
+        }
         if (!res.ok) throw new BackendError(`Download failed (${res.status})`, 'network');
         original = await res.blob();
       }
@@ -210,7 +215,7 @@ export class MediaEngine {
         try {
           res = await fetch(url, { method: 'PUT', body: b.blob, headers: { 'Content-Type': b.blob.type || 'application/octet-stream' } });
         } catch (e) {
-          throw new BackendError(String(e), 'network');
+          throw new BackendError(`Couldn't reach storage (${String(e)})`, 'network');
         }
         if (!res.ok) throw new BackendError(`Upload failed (${res.status})`, res.status >= 500 ? 'network' : 'rejected');
         if (b.kind === 'original') await d.blobs.delete([mediaId, b.name]); // kept safe in storage; frees space here

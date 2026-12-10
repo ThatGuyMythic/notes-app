@@ -62,22 +62,23 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   if (!BUCKET || !env('R2_ACCESS_KEY_ID')) return json({ error: 'Storage is not set up yet (missing R2 secrets).' }, 503);
 
-  const auth = req.headers.get('Authorization') ?? '';
-  const token = auth.replace(/^Bearer\s+/i, '');
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(await req.text());
+  } catch {
+    return json({ error: 'Bad JSON' }, 400);
+  }
+  // The app sends the token in the body (a "simple" request with no CORS
+  // preflight, which some VPNs block); an Authorization header also works.
+  const token = (typeof body.token === 'string' && body.token) || (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+  if (!token) return json({ error: 'Not signed in' }, 401);
   const sb = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY'), {
-    global: { headers: { Authorization: auth } },
+    global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const { data: who, error: authError } = await sb.auth.getUser(token);
   if (authError || !who?.user) return json({ error: 'Not signed in' }, 401);
   const userId = who.user.id;
-
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: 'Bad JSON' }, 400);
-  }
 
   try {
     switch (body.op) {

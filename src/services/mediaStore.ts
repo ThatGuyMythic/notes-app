@@ -16,13 +16,15 @@ async function call<T>(body: unknown): Promise<T> {
   if (!token) throw new BackendError('Not signed in', 'auth');
   let res: Response;
   try {
+    // A "simple" request (text/plain body, no custom headers) skips the CORS
+    // preflight, which some VPNs and filters block. The token travels in the body.
     res = await fetch(`${backend.functionsUrl}/media`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: backend.publicKey },
-      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ ...(body as object), token }),
     });
   } catch (e) {
-    throw new BackendError(String(e), 'network');
+    throw new BackendError(`Couldn't reach the upload service (${String(e)})`, 'network');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
