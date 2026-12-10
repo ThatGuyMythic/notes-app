@@ -106,6 +106,13 @@ export async function search(d: LocalDb, term: string, filters: SearchFilters = 
       const v = versionById.get(e.version_id);
       if (v) add(v.note_id, body, at, v.id, v.is_current, e.created_at);
     }
+    if (type === 'all' || type === 'text') {
+      // text written on whiteboards
+      for (const w of await d.whiteboards.toArray()) {
+        const at = w.search_text.toLowerCase().indexOf(q);
+        if (at >= 0) add(w.note_id, w.search_text, at, null, true, w.updated_at);
+      }
+    }
     if (type === 'all' || type === 'checklists') {
       for (const i of items) {
         const at = i.text.toLowerCase().indexOf(q);
@@ -135,4 +142,11 @@ export async function search(d: LocalDb, term: string, filters: SearchFilters = 
   for (const g of out) g.hits.sort((a, b) => b.latest.localeCompare(a.latest));
   out.sort((a, b) => b.hits[0].latest.localeCompare(a.hits[0].latest));
   return out;
+}
+
+/** Saved links (Links tab) whose title or address matches. */
+export async function searchLinks(d: LocalDb, term: string) {
+  const q = term.trim().toLowerCase();
+  if (!q) return [];
+  return (await d.saved_links.toArray()).filter((l) => l.title.toLowerCase().includes(q) || l.url.toLowerCase().includes(q));
 }

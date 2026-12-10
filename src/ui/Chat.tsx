@@ -9,10 +9,11 @@ import type { Entry, EntryItem, Folder, Media, NoteDate, Side } from '../shared/
 import { describeDate } from '../shared/dates';
 import { fromEditable, hasLinks, type LinkDraft, plainText, segments, toEditable } from '../shared/links';
 import { Icon } from './Icon';
+import { embedUrl } from './Links';
 import { Composer } from './Composer';
 import { timeLabel, useHold, usePrefs } from './hooks';
 import { MediaGroup } from './Media';
-import { useUi } from './ui';
+import { Sheet, useUi } from './ui';
 
 export interface ChatProps {
   mode: Ctx['mode'];
@@ -141,7 +142,7 @@ export function Chat(p: ChatProps) {
     const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
     const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
-      { label: isMedia ? 'Edit caption' : 'Edit', run: () => setEditing(e.id) },
+      ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', run: () => setEditing(e.id) }]),
       ...ds.map((d) => ({
         label: `Remove date ${describeDate(d, todayStr())}`,
         run: async () => {
@@ -312,6 +313,8 @@ function Bubble({ entry, items, media: mediaRows, dates, selected, editing, onHo
               ))}
             </ol>
           </>
+        ) : entry.type === 'link' ? (
+          <LinkCard body={entry.body} />
         ) : entry.body ? (
           <div className="text"><RichText body={entry.body} /></div>
         ) : null}
@@ -394,5 +397,44 @@ export function RichText({ body }: { body: string }) {
         );
       })}
     </>
+  );
+}
+
+export function parseLinkBody(body: string): { url: string; title: string } | null {
+  try {
+    const j = JSON.parse(body);
+    return typeof j?.url === 'string' ? { url: j.url, title: typeof j.title === 'string' ? j.title : j.url } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A link bubble (from the Links tab). Previews arrive in stage 8. */
+function LinkCard({ body }: { body: string }) {
+  const ui = useUi();
+  const l = parseLinkBody(body);
+  if (!l) return <div className="text">{body}</div>;
+  let host = l.url;
+  try {
+    host = new URL(l.url).hostname.replace(/^www\./, '');
+  } catch {
+    /* keep */
+  }
+  return (
+    <button
+      className="link-card"
+      onClick={(e) => {
+        e.stopPropagation();
+        const embed = embedUrl(l.url);
+        if (embed) ui.show(<Sheet title={l.title} onClose={ui.close}><iframe className="link-frame sheet-frame" src={embed} title={l.title} /></Sheet>);
+        else window.open(l.url, '_blank', 'noopener');
+      }}
+    >
+      <span className="link-card-icon"><Icon name="links" size={18} /></span>
+      <span className="link-card-main">
+        <span className="link-card-title">{l.title}</span>
+        <span className="link-card-host">{host}</span>
+      </span>
+    </button>
   );
 }

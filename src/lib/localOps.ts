@@ -23,6 +23,11 @@ export async function collectCascade(d: LocalDb, t: string, id: string): Promise
   } else if (t === 'notes') {
     for (const v of await d.note_versions.where('note_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'note_versions', v.id)));
     for (const m of await d.media.where('note_id').equals(id).toArray()) out.push({ t: 'media', row: m });
+    const wb = await d.whiteboards.get(id);
+    if (wb) out.push({ t: 'whiteboards', row: wb });
+  } else if (t === 'link_folders') {
+    for (const l of await d.saved_links.where('link_folder_id').equals(id).toArray()) out.push({ t: 'saved_links', row: l });
+    for (const f of await d.link_folders.where('parent_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'link_folders', f.id)));
   } else if (t === 'note_versions') {
     for (const e of await d.entries.where('version_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'entries', e.id)));
     for (const x of await d.note_dates.where('version_id').equals(id).toArray()) if (!x.entry_id) out.push({ t: 'note_dates', row: x });

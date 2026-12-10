@@ -12,6 +12,9 @@ export type Route =
   | { name: 'settings' }
   | { name: 'calendar'; day?: string }
   | { name: 'notifications' }
+  | { name: 'whiteboards' }
+  | { name: 'links'; folder?: string }
+  | { name: 'linkview'; id: string }
   | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };
 
 export interface SheetAction {

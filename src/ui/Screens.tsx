@@ -6,15 +6,17 @@ import {
   deleteVersion, exportZip, media, newVersion, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
-import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
+import { searchLinks, search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
 import { folderPath, versionPosition } from '../shared/resolver';
-import type { Folder, Note } from '../shared/types';
+import type { Folder, Note, SavedLink } from '../shared/types';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
 import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
 import { formatBytes } from '../lib/media/plan';
 import { NavButton } from './nav';
 import { PinChips } from './Pins';
+import { WhiteboardScreen } from './Whiteboard';
+import { openSavedLink } from './Links';
 import { BellButton, NotificationSettings } from './Notifications';
 import { type SheetAction, useUi } from './ui';
 
@@ -424,10 +426,14 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
   const ui = useUi();
   const [filters, setFilters] = useState<SearchFilters>({ type: 'all' });
   const [groups, setGroups] = useState<SearchGroup[] | null>(null);
+  const [links, setLinks] = useState<SavedLink[]>([]);
   const version = useLiveQuery(() => db.entries.count(), []);
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => search(db, term, filters).then((g) => live && setGroups(g)), 120);
+    const t = setTimeout(() => {
+      void search(db, term, filters).then((g) => live && setGroups(g));
+      void searchLinks(db, term).then((l) => live && setLinks(filters.type === 'all' && !filters.folderId ? l : []));
+    }, 120);
     return () => {
       live = false;
       clearTimeout(t);
@@ -455,7 +461,18 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
         <input type="date" aria-label="From" value={filters.from ?? ''} onChange={(e) => setFilters({ ...filters, from: e.target.value || null })} />
         <input type="date" aria-label="To" value={filters.to ?? ''} onChange={(e) => setFilters({ ...filters, to: e.target.value || null })} />
       </div>
-      {groups && groups.length === 0 && <div className="empty"><p>No matches for “{term.trim()}”.</p></div>}
+      {groups && groups.length === 0 && links.length === 0 && <div className="empty"><p>No matches for “{term.trim()}”.</p></div>}
+      {links.length > 0 && (
+        <section className="result-group">
+          <h4>Links</h4>
+          {links.map((l) => (
+            <button key={l.id} className="result" onClick={() => openSavedLink(l, ui)}>
+              <div className="result-title">{l.title}</div>
+              <div className="result-snippet">{l.url}</div>
+            </button>
+          ))}
+        </section>
+      )}
       {groups?.map((g) => (
         <section key={g.folder.id} className="result-group">
           <h4>{g.path.join(' › ')}</h4>
@@ -689,6 +706,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
       </div>
     );
   }
+  if (note.type === 'whiteboard') return <WhiteboardScreen note={note} menu={() => menu(note, folders, () => ui.back())} />;
   const folder = folders.find((f) => f.id === note.folder_id);
   const list = versions ?? [];
   const shown = list.find((v) => v.id === picked) ?? list.find((v) => v.is_current) ?? list[list.length - 1];

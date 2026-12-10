@@ -18,7 +18,7 @@ type Listener = () => void;
 
 const PAGE = 1000;
 const OVERLAP_MS = 2 * 60 * 1000;
-const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates'];
+const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates', 'whiteboards', 'link_folders', 'saved_links'];
 
 /** Writes ops locally and queues them for the server, in one local transaction. */
 /** Writes ops locally and queues them for the server. Returns the ops that would reverse them. */

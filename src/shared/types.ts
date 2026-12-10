@@ -41,6 +41,8 @@ export interface Note {
   title: string | null;
   is_central: boolean;
   pinned: boolean;
+  /** Sticky color chosen by the user (null = automatic). */
+  color?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -157,6 +159,38 @@ export interface NoteDate {
   updated_at: string;
 }
 
+export interface Whiteboard {
+  note_id: string;
+  /** Excalidraw scene: { elements, appState, files: { [fileId]: mediaId } } */
+  scene_json: { elements?: unknown[]; appState?: Record<string, unknown>; files?: Record<string, string> };
+  preview_image: string | null;
+  search_text: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LinkFolder {
+  id: string;
+  user_id: string;
+  parent_id: string | null;
+  name: string;
+  color: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavedLink {
+  id: string;
+  user_id: string;
+  link_folder_id: string | null;
+  title: string;
+  url: string;
+  icon: string | null;
+  view_mode: 'auto' | 'embed' | 'browser';
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Settings {
   user_id: string;
   prefs: Prefs;
@@ -173,14 +207,17 @@ export type SyncedTable =
   | 'entry_items'
   | 'settings'
   | 'media'
-  | 'note_dates';
+  | 'note_dates'
+  | 'whiteboards'
+  | 'link_folders'
+  | 'saved_links';
 
 /** Tables the client may write through apply_batch. */
-export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media' | 'note_dates';
+export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media' | 'note_dates' | 'whiteboards' | 'link_folders' | 'saved_links';
 
 export type Op =
   | { t: WritableTable; op: 'insert'; row: Record<string, unknown> }
   | { t: WritableTable; op: 'update'; row: Record<string, unknown> }
   | { t: WritableTable; op: 'delete'; id: string };
 
-export const keyOf = (t: WritableTable) => (t === 'settings' ? 'user_id' : 'id');
+export const keyOf = (t: WritableTable) => (t === 'settings' ? 'user_id' : t === 'whiteboards' ? 'note_id' : 'id');

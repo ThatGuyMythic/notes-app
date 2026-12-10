@@ -1,7 +1,7 @@
 // App-level wiring: the signed-in user, the sync engine, sending messages,
 // and the actions behind the hold menus.
 import { backend } from '../services/backend';
-import { folderNameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
+import { folderNameProblem, nameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
 import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
 import type { Entry, MediaDraft, Op, Pin, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
@@ -11,6 +11,7 @@ import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
 import type { LinkDraft } from '../shared/links';
+import { newWhiteboardOps, queueWhiteboardSave } from './whiteboards';
 import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
 
@@ -417,17 +418,154 @@ export async function createNote(folderId: string, title: string) {
   return { error: null, id: made.noteId };
 }
 
+export async function createWhiteboard(folderId: string, title: string) {
+  const { folders, notes } = await own();
+  title = title.trim();
+  const problem = noteTitleProblem(title, folderId, folders, notes);
+  if (problem) return { error: problem + '.', id: null };
+  const made = newWhiteboardOps(env().userId, folderId, title);
+  await run(made.ops);
+  return { error: null, id: made.noteId };
+}
+
+export async function saveWhiteboard(row: Parameters<typeof queueWhiteboardSave>[1]) {
+  await queueWhiteboardSave(db, row);
+  sync.kick(1500);
+}
+
+/** A picture added to a whiteboard: stored like any photo (counts against the uploader). */
+export async function addWhiteboardImage(noteId: string, file: File) {
+  const id = uuid();
+  const type = mediaType(file.type, file.name) ?? 'image';
+  const now = new Date().toISOString();
+  await run([
+    {
+      t: 'media', op: 'insert',
+      row: {
+        id, entry_id: null, note_id: noteId, uploader_id: env().userId, type, mime: file.type || 'image/png', position: 0,
+        original_name: originalName(file.name || 'drawing.png', file.type), display: {}, width: null, height: null, duration_ms: null,
+        size_bytes: file.size, display_bytes: 0, placeholder: null, caption: null, lossless: true, status: 'pending', created_at: now, updated_at: now,
+      },
+    },
+  ]);
+  await media.addOriginal({ id, original_name: originalName(file.name || 'drawing.png', file.type) }, file);
+  return id;
+}
+
+// ---------------------------------------------------------------------------
+// Links tab
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export async function createLinkFolder(name: string, parentId: string | null, color = '#5aa9e6') {
+  name = name.trim();
+  const problem = nameProblem(name);
+  if (problem) return problem + '.';
+  if ((await db.link_folders.toArray()).some((f) => sameName(f.name, name))) return `A link folder named "${name}" already exists.`;
+  const now = new Date().toISOString();
+  return run([{ t: 'link_folders', op: 'insert', row: { id: uuid(), user_id: env().userId, parent_id: parentId, name, color, created_at: now, updated_at: now } }]);
+}
+
+export async function updateLinkFolder(id: string, patch: { name?: string; parent_id?: string | null; color?: string }) {
+  if (patch.name !== undefined) {
+    patch.name = patch.name.trim();
+    const problem = nameProblem(patch.name);
+    if (problem) return problem + '.';
+    if ((await db.link_folders.toArray()).some((f) => f.id !== id && sameName(f.name, patch.name!))) return `A link folder named "${patch.name}" already exists.`;
+  }
+  if (patch.parent_id !== undefined) {
+    const all = await db.link_folders.toArray();
+    for (let cur = patch.parent_id; cur; cur = all.find((f) => f.id === cur)?.parent_id ?? null) {
+      if (cur === id) return "A folder can't go inside itself.";
+    }
+  }
+  return run([{ t: 'link_folders', op: 'update', row: { id, ...patch } }]);
+}
+
+export async function deleteLinkFolder(id: string) {
+  return run([{ t: 'link_folders', op: 'delete', id }]);
+}
+
+export function normalizeUrl(raw: string): string | null {
+  let u = raw.trim();
+  if (!u) return null;
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  try {
+    const url = new URL(u);
+    return url.hostname.includes('.') ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLink(l: { id?: string; title: string; url: string; link_folder_id: string | null; view_mode?: 'auto' | 'embed' | 'browser' }) {
+  const url = normalizeUrl(l.url);
+  if (!url) return "That doesn't look like a web address.";
+  const title = l.title.trim() || new URL(url).hostname.replace(/^www\./, '');
+  const now = new Date().toISOString();
+  if (l.id) return run([{ t: 'saved_links', op: 'update', row: { id: l.id, title, url, link_folder_id: l.link_folder_id, view_mode: l.view_mode ?? 'auto' } }]);
+  return run([
+    {
+      t: 'saved_links', op: 'insert',
+      row: { id: uuid(), user_id: env().userId, link_folder_id: l.link_folder_id, title, url, icon: null, view_mode: l.view_mode ?? 'auto', created_at: now, updated_at: now },
+    },
+  ]);
+}
+
+export async function deleteLink(id: string) {
+  return run([{ t: 'saved_links', op: 'delete', id }]);
+}
+
+/** Puts a link into a note as a link bubble (in the note's current version). */
+export async function shareLinkToNote(link: { title: string; url: string }, noteId: string) {
+  const v = await localLookup(db, env().userId).currentVersion(noteId);
+  if (!v) return 'That note has no version yet.';
+  const now = new Date().toISOString();
+  return run([
+    {
+      t: 'entries', op: 'insert',
+      row: { id: uuid(), version_id: v.id, author_id: env().userId, side: 'right', type: 'link', body: JSON.stringify({ url: link.url, title: link.title }), created_at: now, edited_at: null, updated_at: now },
+    },
+  ]);
+}
+
+/** A whiteboard as a PNG (loads the drawing tool only when there's a whiteboard to export). */
+async function drawWhiteboard(noteId: string): Promise<Blob | null> {
+  const wb = await db.whiteboards.get(noteId);
+  const elements = ((wb?.scene_json.elements ?? []) as { isDeleted?: boolean }[]).filter((e) => !e.isDeleted);
+  if (!wb || elements.length === 0) return null;
+  const { exportToBlob } = await import('@excalidraw/excalidraw');
+  const files: Record<string, unknown> = {};
+  for (const [fileId, mediaId] of Object.entries(wb.scene_json.files ?? {})) {
+    const m = await db.media.get(mediaId);
+    const blob = m && (await media.originalBlob(m).catch(() => null));
+    if (!blob) continue;
+    const dataURL = await new Promise<string>((res) => {
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result));
+      fr.readAsDataURL(blob);
+    });
+    files[fileId] = { id: fileId, mimeType: blob.type, dataURL, created: Date.now() };
+  }
+  return exportToBlob({ elements: elements as any, appState: { ...(wb.scene_json.appState ?? {}), exportBackground: true } as any, files: files as any, mimeType: 'image/png' });
+}
+
 /** Export a note, a folder or everything as a zip (shows progress as toasts). */
 export async function exportZip(scope: ExportScope) {
   const plan = await planExport(db, scope);
   if (plan.mediaCount) toast(`Preparing export… 0 of ${plan.mediaCount} photos and videos`);
   let last = 0;
-  const r = await writeExport(plan, (m) => media.originalBlob(m), (p) => {
-    if (Date.now() - last > 800) {
-      last = Date.now();
-      toast(`Preparing export… ${p.done} of ${p.total} photos and videos`);
-    }
-  });
+  const r = await writeExport(
+    plan,
+    (m) => media.originalBlob(m),
+    (p) => {
+      if (Date.now() - last > 800) {
+        last = Date.now();
+        toast(`Preparing export… ${p.done} of ${p.total} photos and videos`);
+      }
+    },
+    drawWhiteboard,
+  );
   if (!r.saved) return;
   if (scope.kind === 'all') {
     try {

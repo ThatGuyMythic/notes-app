@@ -6,13 +6,15 @@ import type { LinkDraft } from '../shared/links';
 import { folderPath } from '../shared/resolver';
 import type { Folder, Note, Side } from '../shared/types';
 import { localToday } from './Calendar';
-import { toast } from '../lib/app';
+import { createWhiteboard, toast } from '../lib/app';
+import { useUi } from './ui';
 import { formatBytes, mediaType } from '../lib/media/plan';
 import { Icon } from './Icon';
 
 type Box =
   | { kind: 'folder'; name: string; parentId: string | null }
   | { kind: 'note'; name: string; folderId: string }
+  | { kind: 'board'; name: string; folderId: string }
   | { kind: 'list'; name: string; line: number; replaceLine: boolean }
   /** "#" typed inside a sentence: link to a folder (made if new) */
   | { kind: 'flink'; name: string; at: number }
@@ -55,6 +57,7 @@ export function Composer(p: ComposerProps) {
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<Picked[]>([]);
   const [links, setLinks] = useState<LinkDraft[]>([]);
+  const ui = useUi();
   const allNotes = useLiveQuery(() => db.notes.toArray(), []) ?? [];
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -112,6 +115,9 @@ export function Composer(p: ComposerProps) {
   function openNoteBox() {
     setBox({ kind: 'note', name: '', folderId: p.folderId });
   }
+  function openBoardBox() {
+    setBox({ kind: 'board', name: '', folderId: p.folderId });
+  }
 
   function onChange(value: string) {
     const prev = text;
@@ -168,7 +174,7 @@ export function Composer(p: ComposerProps) {
     return v;
   }
 
-  function confirmBox() {
+  async function confirmBox() {
     if (!box) return;
     if (box.kind === 'date') {
       const t = dateText(box);
@@ -213,6 +219,13 @@ export function Composer(p: ComposerProps) {
     }
     const name = box.name.trim();
     if (!name) return;
+    if (box.kind === 'board') {
+      const r = await createWhiteboard(box.folderId, name);
+      if (r.error) return toast(r.error);
+      setBox(null);
+      ui.push({ name: 'note', id: r.id! });
+      return;
+    }
     if (box.kind === 'list') {
       const lines = text.split('\n');
       if (box.replaceLine) lines[box.line - 1] = name;
@@ -295,12 +308,12 @@ export function Composer(p: ComposerProps) {
       {box && box.kind !== 'date' && box.kind !== 'flink' && box.kind !== 'nlink' && (
         <div className="name-box" role="dialog">
           <div className="name-box-title">
-            {box.kind === 'folder' ? 'New folder' : box.kind === 'note' ? 'New note' : 'List name'}
+            {box.kind === 'folder' ? 'New folder' : box.kind === 'note' ? 'New note' : box.kind === 'board' ? 'New whiteboard' : 'List name'}
           </div>
           <input
             className="field"
             autoFocus
-            placeholder={box.kind === 'folder' ? 'Folder name' : box.kind === 'note' ? 'Note title' : 'e.g. Groceries'}
+            placeholder={box.kind === 'folder' ? 'Folder name' : box.kind === 'note' || box.kind === 'board' ? 'Title' : 'e.g. Groceries'}
             value={box.name}
             enterKeyHint="done"
             onChange={(e) => setBox({ ...box, name: e.target.value })}
@@ -326,7 +339,7 @@ export function Composer(p: ComposerProps) {
               </select>
             </label>
           )}
-          {box.kind === 'note' && (
+          {(box.kind === 'note' || box.kind === 'board') && (
             <label className="box-where">
               In folder
               <select value={box.folderId} onChange={(e) => setBox({ ...box, folderId: e.target.value })}>
@@ -358,7 +371,7 @@ export function Composer(p: ComposerProps) {
       <div className="composer-tools">
         <button className="chip-btn" onClick={openFolderBox}><Icon name="folder" /> Folder</button>
         <button className="chip-btn" onClick={openNoteBox}><Icon name="note" /> Note</button>
-        <button className="chip-btn" disabled title="Whiteboards arrive in stage 6"><Icon name="board" /> Whiteboard</button>
+        <button className="chip-btn" onClick={openBoardBox}><Icon name="board" /> Whiteboard</button>
       </div>
       <div className="mode-label">
         <span>{label}</span>

@@ -53,7 +53,9 @@ describe('export', () => {
     expect(one.mediaCount).toBe(0);
   });
 
-  it('whiteboards are noted, not drawn', () => {
-    expect(noteMarkdown('Board', 'main', [], [], [], [], 'whiteboard')).toContain('not included');
+  it('whiteboards point to their picture and drawing file', () => {
+    const md = noteMarkdown('Board', 'main', [], [], [], [], 'whiteboard');
+    expect(md).toContain('![Board](Board.png)');
+    expect(md).toContain('Board.excalidraw');
   });
 });

@@ -432,3 +432,50 @@ describe('notifications (stage 5)', () => {
     await expect(as(db, A, (tx) => tx.query(`select * from public.reminder_candidates()`))).rejects.toThrow();
   });
 });
+
+describe('whiteboards and links (stage 6)', () => {
+  it('whiteboards follow their note; a drawing needs a whiteboard note', async () => {
+    await seedA();
+    const ts = new Date().toISOString();
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'notes', op: 'insert', row: { id: id(50), folder_id: id(1), author_id: A, type: 'whiteboard', title: 'sketch', is_central: false, created_at: ts } },
+        { t: 'whiteboards', op: 'insert', row: { note_id: id(50), scene_json: { elements: [{ type: 'text', text: 'hi' }] }, search_text: 'hi' } },
+      ]),
+    );
+    // no version for a whiteboard
+    expect(await rows(db, `select count(*)::int as n from public.note_versions where note_id = $1`, [id(50)])).toEqual([{ n: 0 }]);
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'whiteboards', op: 'update', row: { note_id: id(50), search_text: 'hello' } }]));
+    expect(await rows(db, `select search_text from public.whiteboards`)).toEqual([{ search_text: 'hello' }]);
+    expect(await as(db, B, (tx) => rows(tx, `select note_id from public.whiteboards`))).toEqual([]);
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'whiteboards', op: 'update', row: { note_id: id(50), search_text: 'x' } }]))).resolves.not.toThrow();
+    expect(await rows(db, `select search_text from public.whiteboards`)).toEqual([{ search_text: 'hello' }]);
+    // a chat note can't get a drawing
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'whiteboards', op: 'insert', row: { note_id: id(4) } }]))).rejects.toThrow();
+    // deleting the note deletes the drawing
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'notes', op: 'delete', id: id(50) }]));
+    expect(await rows(db, `select count(*)::int as n from public.whiteboards`)).toEqual([{ n: 0 }]);
+  });
+
+  it('links and link folders are private; names are unique per person; no folder inside itself', async () => {
+    await seedA();
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'link_folders', op: 'insert', row: { id: id(60), user_id: A, name: 'Docs' } },
+        { t: 'link_folders', op: 'insert', row: { id: id(61), user_id: A, name: 'Work', parent_id: id(60) } },
+        { t: 'saved_links', op: 'insert', row: { id: id(62), user_id: A, link_folder_id: id(61), title: 'Plan', url: 'https://example.com' } },
+      ]),
+    );
+    expect(await as(db, B, (tx) => rows(tx, `select id from public.saved_links union all select id from public.link_folders`))).toEqual([]);
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'link_folders', op: 'insert', row: { id: id(63), user_id: A, name: 'docs' } }]))).rejects.toThrow();
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'link_folders', op: 'update', row: { id: id(60), parent_id: id(61) } }]))).rejects.toThrow();
+    // B can use the same name, can't put links in A's folder or pretend to be A
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'link_folders', op: 'insert', row: { id: id(64), user_id: B, name: 'Docs' } }]));
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'saved_links', op: 'insert', row: { id: id(65), user_id: B, link_folder_id: id(60), title: 'x', url: 'https://x.y' } }]))).rejects.toThrow();
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'saved_links', op: 'insert', row: { id: id(66), user_id: A, title: 'x', url: 'https://x.y' } }]))).rejects.toThrow();
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'saved_links', op: 'insert', row: { id: id(67), user_id: A, title: 'x', url: 'javascript:alert(1)' } }]))).rejects.toThrow();
+    // deleting a folder deletes what's inside
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'link_folders', op: 'delete', id: id(60) }]));
+    expect(await rows(db, `select count(*)::int as n from public.saved_links`)).toEqual([{ n: 0 }]);
+  });
+});

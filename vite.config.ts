@@ -1,11 +1,52 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
 import { VitePWA } from 'vite-plugin-pwa';
+
+type ManifestChunk = { file: string; isEntry?: boolean; imports?: string[]; dynamicImports?: string[] };
+
+/**
+ * Leaves the whiteboard editor's own pieces (diagram tools, maths fonts…) out of the
+ * offline download; they're fetched, then cached, the first time a whiteboard opens.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function withoutWhiteboardChunks<T extends { url: string }>(entries: T[]): { manifest: T[]; warnings: string[] } {
+  let m: Record<string, ManifestChunk>;
+  try {
+    m = JSON.parse(readFileSync('dist/.vite/manifest.json', 'utf8'));
+  } catch {
+    return { manifest: entries, warnings: [] };
+  }
+  const isBoard = (k: string) => m[k].file.includes('excalidraw-');
+  const walk = (starts: string[], skipBoard: boolean) => {
+    const seen = new Set<string>();
+    const stack = [...starts];
+    while (stack.length) {
+      const k = stack.pop()!;
+      if (seen.has(k) || !m[k] || (skipBoard && isBoard(k))) continue;
+      seen.add(k);
+      stack.push(...(m[k].imports ?? []), ...(m[k].dynamicImports ?? []));
+    }
+    return new Set([...seen].map((k) => m[k].file));
+  };
+  const core = walk(Object.keys(m).filter((k) => m[k].isEntry), true);
+  const board = walk(Object.keys(m).filter(isBoard), false);
+  return { manifest: entries.filter((e) => !board.has(e.url) || core.has(e.url)), warnings: [] };
+}
 
 export default defineConfig({
   // the image encoders ship their own .wasm files
   optimizeDeps: { exclude: ['@jsquash/avif', '@jsquash/webp'] },
   worker: { format: 'es' },
+  build: {
+    manifest: true,
+    rollupOptions: {
+      output: {
+        // keep the big whiteboard editor in its own file
+        manualChunks: (id) => (id.includes('@excalidraw') ? 'excalidraw' : undefined),
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({
@@ -34,7 +75,9 @@ export default defineConfig({
         importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        globIgnores: ['**/libheif*'],
+        // the whiteboard editor and its fonts load the first time a whiteboard opens, then stay cached
+        globIgnores: ['**/libheif*', 'fonts/**', '**/excalidraw*'],
+        manifestTransforms: [async (entries) => withoutWhiteboardChunks(entries)],
         // encoders are big: fetched the first time a photo is sent, then kept for offline
         runtimeCaching: [
           {
@@ -42,6 +85,12 @@ export default defineConfig({
             urlPattern: ({ url }) => /\/assets\/libheif[^/]*\.js$/.test(url.pathname),
             handler: 'CacheFirst',
             options: { cacheName: 'decoders', expiration: { maxEntries: 4 } },
+          },
+          {
+            // the whiteboard editor, its extra pieces and fonts
+            urlPattern: ({ url }) => url.pathname.startsWith('/assets/') && /\.(js|css)$/.test(url.pathname) && !/\/assets\/index-/.test(url.pathname) || url.pathname.startsWith('/fonts/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'whiteboard', expiration: { maxEntries: 60 } },
           },
           {
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),

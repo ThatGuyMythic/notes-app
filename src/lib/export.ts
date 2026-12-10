@@ -16,6 +16,8 @@ export interface ExportFile {
   /** Text, or a media row whose original is fetched while the zip is written. */
   text?: string;
   media?: Media;
+  /** A whiteboard drawn as a picture at export time. */
+  boardPng?: string;
 }
 
 const safe = (s: string) =>
@@ -42,7 +44,8 @@ export function noteMarkdown(
 ) {
   const out: string[] = [`# ${title}`, '', `*${path}*`, ''];
   if (type === 'whiteboard') {
-    out.push('_Whiteboard: drawings are not included in exports yet._', '');
+    const base = encodeURI(safe(title));
+    out.push(`![${title}](${base}.png)`, '', `The drawing itself is in [${title}.excalidraw](${base}.excalidraw) (open it at excalidraw.com).`, '');
     return out.join('\n');
   }
   const ordered = [...versions].sort((a, b) => Number(b.is_current) - Number(a.is_current) || b.version_number - a.version_number);
@@ -54,7 +57,14 @@ export function noteMarkdown(
     if (es.length === 0) out.push('_Empty._', '');
     for (const e of es) {
       out.push(`**${stamp(e.created_at)}**${e.side === 'left' ? ' ·  left' : ''}${e.edited_at ? ' · edited' : ''}`, '');
-      if (e.body) out.push(plainText(e.body), '');
+      if (e.type === 'link') {
+        try {
+          const l = JSON.parse(e.body);
+          out.push(`[${l.title ?? l.url}](${l.url})`, '');
+        } catch {
+          out.push(e.body, '');
+        }
+      } else if (e.body) out.push(plainText(e.body), '');
       for (const d of dates.filter((x) => x.entry_id === e.id)) out.push(`📅 ${describeDate(d)}`);
       if (dates.some((x) => x.entry_id === e.id)) out.push('');
       const its = items.filter((i) => i.entry_id === e.id).sort((a, b) => a.position - b.position);
@@ -134,7 +144,17 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
     const es = entries.filter((e) => vIds.has(e.version_id));
     const eIds = new Set(es.map((e) => e.id));
     const md = noteMarkdown(title, dir, vs, es, items.filter((i) => eIds.has(i.entry_id)), media.filter((m) => m.entry_id && eIds.has(m.entry_id)), n.type, dates.filter((d) => d.entry_id && eIds.has(d.entry_id)));
-    files.push({ name: unique(`${dir}/${n.is_central ? 'Chat' : safe(n.title ?? 'Untitled')}.md`), text: md });
+    const mdName = unique(`${dir}/${n.is_central ? 'Chat' : safe(n.title ?? 'Untitled')}.md`);
+    files.push({ name: mdName, text: md });
+    if (n.type === 'whiteboard') {
+      const wb = await d.whiteboards.get(n.id);
+      const base = mdName.replace(/\.md$/, '');
+      files.push({
+        name: `${base}.excalidraw`,
+        text: JSON.stringify({ type: 'excalidraw', version: 2, source: 'kitt', elements: wb?.scene_json.elements ?? [], appState: wb?.scene_json.appState ?? {}, files: {} }),
+      });
+      files.push({ name: `${base}.png`, boardPng: n.id });
+    }
   }
   for (const m of media) files.push({ name: mediaPath(m), media: m });
 
@@ -162,6 +182,7 @@ export async function writeExport(
   plan: { files: ExportFile[]; name: string },
   getOriginal: (m: Media) => Promise<Blob | null>,
   onProgress?: (p: ExportProgress) => void,
+  drawBoard: (noteId: string) => Promise<Blob | null> = async () => null,
 ): Promise<{ blob: Blob | null; failed: string[]; saved: boolean }> {
   const total = plan.files.filter((f) => f.media).length;
   const prog: ExportProgress = { done: 0, total, failed: [] };
@@ -170,6 +191,11 @@ export async function writeExport(
     for (const f of plan.files) {
       if (f.text !== undefined) {
         yield { name: f.name, input: f.text, lastModified: now };
+        continue;
+      }
+      if (f.boardPng) {
+        const png = await drawBoard(f.boardPng).catch(() => null);
+        if (png) yield { name: f.name, input: png, lastModified: now };
         continue;
       }
       const m = f.media!;

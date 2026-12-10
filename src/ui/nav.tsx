@@ -37,8 +37,8 @@ const TABS: { route: Route; label: string; icon: string }[] = [
   { route: { name: 'home' }, label: 'Chat', icon: 'chat' },
   { route: { name: 'calendar' }, label: 'Calendar', icon: 'calendar' },
   { route: { name: 'folders' }, label: 'Folders', icon: 'folder' },
-  { route: { name: 'soon', tab: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
-  { route: { name: 'soon', tab: 'links' }, label: 'Links', icon: 'links' },
+  { route: { name: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
+  { route: { name: 'links' }, label: 'Links', icon: 'links' },
   { route: { name: 'soon', tab: 'friends' }, label: 'Friends', icon: 'friends' },
   { route: { name: 'settings' }, label: 'Settings', icon: 'settings' },
 ];

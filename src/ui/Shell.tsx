@@ -4,6 +4,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { currentUser, onToast, savePrefs } from '../lib/app';
 import { db } from '../lib/db';
 import { refreshPushSubscription } from '../services/push';
+import { LinksScreen, LinkViewScreen } from './Links';
+import { WhiteboardsTab } from './Whiteboard';
 import { NotificationsScreen, useOpenFromNotifications } from './Notifications';
 import { usePrefs } from './hooks';
 import { NavProvider, Sidebar } from './nav';
@@ -95,6 +97,9 @@ export function Shell() {
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
       {r.name === 'calendar' && <CalendarScreen key={r.day ?? 'cal'} day={r.day} />}
       {r.name === 'notifications' && <NotificationsScreen />}
+      {r.name === 'whiteboards' && <WhiteboardsTab />}
+      {r.name === 'links' && <LinksScreen key={r.folder ?? 'top'} folderId={r.folder} />}
+      {r.name === 'linkview' && <LinkViewScreen key={r.id} id={r.id} />}
       </div>
 
       {update && (
