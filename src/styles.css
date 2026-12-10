@@ -389,20 +389,20 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
   .nav-btn { display: none; }
 
   .main { background: var(--bg); }
-  .screen { max-width: 980px; }
+  .screen { max-width: none; }
   .top { padding: 14px 20px 12px; }
   .thread { padding: 18px 24px 12px; gap: 8px; }
-  .bubble { max-width: min(70%, 620px); }
+  .bubble { max-width: min(62%, 760px); }
   .bubble.media { width: min(70%, 460px); }
   .composer-wrap { padding: 8px 24px 16px; }
-  .sticky-strip { padding: 12px 24px 10px; max-width: 760px; }
+  .sticky-strip { padding: 12px 24px 10px; grid-template-columns: repeat(5, minmax(0, 200px)); }
   .sticky.small { height: 56px; }
   .folder-grid-view { padding: 10px 24px 60px; }
-  .sticky-grid { max-width: 820px; gap: 18px 16px; }
+  .sticky-grid { max-width: 1100px; gap: 18px 16px; }
   .sticky-title { font-size: 14px; -webkit-line-clamp: 5; }
   .sticky { padding: 10px 10px; }
-  .mode-switch { margin: 10px 24px 4px; max-width: 360px; }
-  .settings { padding: 16px 24px 60px; max-width: 720px; }
+  .mode-switch { margin: 10px 24px 4px; width: 360px; }
+  .settings { padding: 16px 24px 60px; max-width: 760px; width: 100%; margin: 0 auto; }
   .search-panel { padding: 12px 24px 60px; }
   .list .row { padding: 10px 20px; }
   .toasts { top: 70px; }

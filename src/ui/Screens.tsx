@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
   media, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
@@ -279,11 +280,16 @@ function StickyGrid({ folderId, notes, onOpen, onMenu, onAdd }: { folderId: stri
         <Icon name="plus" />
         <span>Note</span>
       </button>
-      {drag && dragged && (
-        <div className="sticky-float" style={{ left: drag.x - drag.ox, top: drag.y - drag.oy, width: drag.w, height: drag.h }}>
-          <Sticky note={dragged} onTap={() => {}} onHold={() => {}} />
-        </div>
-      )}
+      {drag &&
+        dragged &&
+        // drawn on <body> so it sits exactly under the cursor (screens have
+        // transforms that would otherwise offset a fixed element)
+        createPortal(
+          <div className="sticky-float" style={{ left: drag.x - drag.ox, top: drag.y - drag.oy, width: drag.w, height: drag.h }}>
+            <Sticky note={dragged} onTap={() => {}} onHold={() => {}} />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
