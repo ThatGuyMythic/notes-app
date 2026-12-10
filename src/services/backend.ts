@@ -127,7 +127,11 @@ class SupabaseBackend implements Backend {
     const { data, error } = await this.client.auth.signUp({
       email,
       password,
-      options: { data: { username: username.toLowerCase(), display_name: displayName } },
+      // the confirmation link comes back to this app (not the project's default address)
+      options: {
+        data: { username: username.toLowerCase(), display_name: displayName },
+        emailRedirectTo: typeof location !== 'undefined' ? `${location.origin}/` : undefined,
+      },
     });
     if (error) throw new BackendError(error.message, 'rejected');
     return { needsConfirmation: !data.session };

@@ -49,14 +49,69 @@ function NotConfigured() {
   );
 }
 
+/** What a confirmation link said when it came back with an error (used, expired…). */
+function linkProblem(): string | null {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const q = new URLSearchParams(location.search);
+  const code = h.get('error_code') ?? q.get('error_code');
+  const desc = h.get('error_description') ?? q.get('error_description');
+  if (!code && !desc) return null;
+  history.replaceState(null, '', location.pathname);
+  if (code === 'otp_expired' || /expired|invalid/i.test(desc ?? ''))
+    return 'That email link was already used or has expired. If you already tapped it once, your account is confirmed — just sign in.';
+  return desc ? desc.replace(/\+/g, ' ') : 'That link didn’t work. Try signing in.';
+}
+
+// read as the app loads, before the sign-in library tidies the address
+const LINK_PROBLEM = typeof location !== 'undefined' ? linkProblem() : null;
+
 function AuthScreen() {
   const [mode, setMode] = useState<'in' | 'up'>('in');
+  // after signing up: waiting for the email link to be tapped (on any device)
+  const [waiting, setWaiting] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(LINK_PROBLEM);
   const [busy, setBusy] = useState(false);
+
+  // While waiting, try signing in now and then (and whenever the app comes back to the
+  // front): once the link has been tapped anywhere, this signs straight in.
+  useEffect(() => {
+    if (!waiting) return;
+    let stop = false;
+    const tryNow = async () => {
+      if (stop || document.visibilityState !== 'visible') return;
+      try {
+        await backend.signIn(email.trim(), password);
+      } catch {
+        /* not confirmed yet */
+      }
+    };
+    const t = setInterval(tryNow, 8000);
+    const vis = () => void tryNow();
+    document.addEventListener('visibilitychange', vis);
+    const end = setTimeout(() => clearInterval(t), 15 * 60 * 1000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+      clearTimeout(end);
+      document.removeEventListener('visibilitychange', vis);
+    };
+  }, [waiting, email, password]);
+
+  async function signInNow() {
+    setBusy(true);
+    try {
+      await backend.signIn(email.trim(), password);
+    } catch (err) {
+      const m = (err as Error).message;
+      setMsg(/not confirmed/i.test(m) ? 'Not confirmed yet. Open the email from Supabase and tap its link (any browser works), then come back.' : m);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -71,7 +126,10 @@ function AuthScreen() {
         if (!(await backend.usernameAvailable(u))) throw new Error(`@${u} is taken.`);
         if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
         const { needsConfirmation } = await backend.signUp(email.trim(), password, u, displayName.trim() || u);
-        if (needsConfirmation) setMsg('Check your email to confirm your account, then sign in.');
+        if (needsConfirmation) {
+          setMsg(null);
+          setWaiting(true);
+        }
       }
       void requestPersistence();
     } catch (err) {
@@ -79,6 +137,23 @@ function AuthScreen() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (waiting) {
+    return (
+      <div className="auth">
+        <img className="auth-logo" src="/icon.svg" alt="" width="88" height="88" />
+        <h1>Check your email</h1>
+        <p className="auth-msg">
+          We sent a link to <strong>{email.trim()}</strong>. Tap it — in any browser, on any device. Kitt signs you in here by
+          itself once it’s done (or tap the button).
+        </p>
+        <button className="btn primary wide" disabled={busy} onClick={signInNow}>{busy ? '…' : 'I’ve confirmed — sign in'}</button>
+        <button className="btn wide" onClick={() => { setWaiting(false); setMode('in'); setMsg(null); }}>Back</button>
+        {msg && <p className="auth-msg">{msg}</p>}
+        <p className="auth-msg small">No email? Check spam. It comes from Supabase.</p>
+      </div>
+    );
   }
 
   return (

@@ -1,0 +1,13 @@
+// Cloudflare Worker for Kitt: the app's files plus a daily keep-alive (worker/index.js).
+{
+  "name": "notes-app",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  // every day at 14:17 UTC (8:17 AM Chicago in winter)
+  "triggers": { "crons": ["17 14 * * *"] }
+}

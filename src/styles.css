@@ -746,3 +746,5 @@ label.setting-row { display: block; padding: 6px 0; }
 .edit-version.restorable { cursor: pointer; transition: transform 0.3s var(--spring), background-color 0.2s; }
 .edit-version.restorable:hover { background: color-mix(in srgb, var(--line) 60%, var(--bg)); }
 .edit-version.restorable:active { transform: scale(0.98); }
+.auth-msg.small { font-size: 12.5px; }
+.auth .btn.wide + .btn.wide { margin-top: -4px; }

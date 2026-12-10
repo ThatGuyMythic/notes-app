@@ -171,8 +171,9 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - The weekly server backup was dropped for now (owner's choice). A weekly full-database backup
   to R2 was discussed for stage 7; it isn't in the spec, so it waits for the owner's OK.
   "Back up now" covers one person's own data.
-- Keep-alive: a separate Cloudflare Worker (`tools/keepalive/worker.js`) on a daily Cron Trigger
-  calls `keep_alive()` with the public key.
+- Keep-alive: the app's own Cloudflare Worker (`worker/index.js`, set up by `wrangler.jsonc`) calls
+  `keep_alive()` with the public key every day at 14:17 UTC. (The separate `notes-keepalive` Worker
+  is no longer needed; it had ended up serving the app instead of the ping.)
 
 ## Stage 4 notes and decisions
 
@@ -257,4 +258,12 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
   the newest 1,500 bubbles; bubbles only redraw when they change; time labels are cached.
 - Measured on a slowed-down phone profile with 4,500 bubbles: sending in a note went from about
   2.5 s to under 1 s.
+
+## Sign-up emails
+
+- The confirmation link comes back to the app's own address. In Supabase → Authentication → URL
+  Configuration, the Site URL must be the app's address (it was left at `http://localhost:3000`,
+  so tapped links landed on a "not found" page), and the app's address must be in Redirect URLs.
+- After creating an account the app waits on a "Check your email" screen and signs in by itself once
+  the link has been tapped anywhere. A link that was already used says so and suggests signing in.
 
