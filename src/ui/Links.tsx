@@ -129,7 +129,7 @@ function LinkFolderRow({ f, folders, ui, done }: { f: LinkFolder; folders: LinkF
   );
   return (
     <button className="row link-folder" {...hold}>
-      <span className="avatar" style={{ background: f.color, width: 40, height: 40, borderRadius: 12 }}><Icon name="folder" size={18} /></span>
+      <span className="avatar" style={{ ['--c' as string]: f.color, width: 40, height: 40 }}><Icon name="folder" size={18} /></span>
       <span className="row-main"><span className="row-title">{f.name}</span><span className="row-sub">{count ?? 0} link{count === 1 ? '' : 's'}</span></span>
     </button>
   );
@@ -168,7 +168,7 @@ function LinkRow({ l, folders, ui }: { l: SavedLink; folders: LinkFolder[]; ui: 
   const embed = embedUrl(l.url);
   return (
     <button className="row link-row" {...hold}>
-      <span className="avatar link" style={{ width: 40, height: 40, borderRadius: 12 }}><Icon name={embed ? 'note' : 'links'} size={18} /></span>
+      <span className="avatar link" style={{ width: 40, height: 40 }}><Icon name={embed ? 'note' : 'links'} size={18} /></span>
       <span className="row-main">
         <span className="row-title">{l.title}</span>
         <span className="row-sub">{host(l.url)}{embed && l.view_mode !== 'browser' ? ' · opens here' : ''}</span>

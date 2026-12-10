@@ -37,7 +37,8 @@ interface UiApi {
   confirm(message: string, okLabel?: string): Promise<boolean>;
   prompt(title: string, initial?: string, okLabel?: string): Promise<string | null>;
   pickFolder(title: string, folders: Folder[], opts?: { allowTop?: boolean; exclude?: Set<string>; current?: string | null }): Promise<string | null | undefined>;
-  pickColor(current: string, title?: string, colors?: string[]): Promise<string | null>;
+  /** Resolves to a color, '' for automatic (when allowAuto), or null when closed. */
+  pickColor(current: string | null, title?: string, colors?: string[], allowAuto?: boolean): Promise<string | null>;
   show(node: ReactNode): void;
   close(): void;
 }
@@ -185,7 +186,7 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
           </Sheet>,
         );
       }),
-    pickColor: (current, title = 'Color', colors = FOLDER_COLORS) =>
+    pickColor: (current, title = 'Color', colors = FOLDER_COLORS, allowAuto = false) =>
       new Promise((resolve) => {
         const done = (v: string | null) => {
           setSheet(null);
@@ -194,9 +195,16 @@ export function UiProvider({ initial, children }: { initial: Route; children: Re
         setSheet(
           <Sheet title={title} onClose={() => done(null)}>
             <div className="swatches">
+              {allowAuto && (
+                <button className={`swatch auto${!current ? ' on' : ''}`} aria-label="Automatic" title="Automatic" onClick={() => done('')}>A</button>
+              )}
               {colors.map((c) => (
                 <button key={c} className={`swatch${c === current ? ' on' : ''}`} style={{ background: c }} aria-label={c} onClick={() => done(c)} />
               ))}
+              <label className={`swatch custom${current && !colors.includes(current) ? ' on' : ''}`} title="Any color" style={current && !colors.includes(current) ? { background: current } : undefined}>
+                <input type="color" defaultValue={current || '#5aa9e6'} aria-label="Any color" onChange={(e) => done(e.target.value)} />
+                <span aria-hidden="true">+</span>
+              </label>
             </div>
           </Sheet>,
         );

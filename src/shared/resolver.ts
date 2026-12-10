@@ -160,7 +160,7 @@ export interface Plan {
   landedNoteId?: string;
 }
 
-export const FOLDER_COLORS = ['#7aa7d9', '#8cc7a1', '#e3a76f', '#c792ea', '#e57c7c', '#6cc3c9', '#d4b85a', '#9aa5b1'];
+export const FOLDER_COLORS = ['#7aa7d9', '#8cc7a1', '#e3a76f', '#c792ea', '#e57c7c', '#6cc3c9', '#d4b85a', '#9aa5b1', '#5b7cfa', '#f08ab8', '#4cb782', '#ff9f43'];
 
 const eq = (a: string | null | undefined, b: string) => (a ?? '').toLowerCase() === b.toLowerCase();
 const fail = (reply: string): Plan => ({ ok: false, ops: [], reply });

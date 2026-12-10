@@ -419,6 +419,10 @@ export async function createFolder(name: string, parentId: string | null) {
   return null;
 }
 
+export async function setNoteColor(id: string, color: string | null) {
+  return run([{ t: 'notes', op: 'update', row: { id, color } }]);
+}
+
 export async function setNotePinned(id: string, pinned: boolean) {
   return run([{ t: 'notes', op: 'update', row: { id, pinned } }]);
 }

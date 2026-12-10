@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  deleteVersion, exportZip, media, newVersion, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast, unpin,
+  deleteVersion, exportZip, media, newVersion, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNoteColor, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { searchLinks, search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
@@ -26,9 +26,19 @@ import { type SheetAction, useUi } from './ui';
 // ---------------------------------------------------------------------------
 // shared bits
 
+/** Each folder gets its own pattern and light spot, worked out from its id (stable on every device). */
+function artOf(id: string) {
+  const h = hash(id);
+  return { pattern: h % 4, x: 15 + ((h >> 3) % 70), y: 10 + ((h >> 7) % 50), rot: (h >> 11) % 180 };
+}
+
 export function FolderAvatar({ folder, size = 40 }: { folder: Folder & { shared?: boolean }; size?: number }) {
+  const art = artOf(folder.id);
   return (
-    <div className="avatar" style={{ ['--c' as string]: folder.color, width: size, height: size, fontSize: size * 0.45 }}>
+    <div
+      className={`avatar folder-art pat-${art.pattern}`}
+      style={{ ['--c' as string]: folder.color, ['--px' as string]: `${art.x}%`, ['--py' as string]: `${art.y}%`, ['--rot' as string]: `${art.rot}deg`, width: size, height: size, fontSize: size * 0.45 }}
+    >
       <span className="avatar-glyph">{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
       {folder.shared && (
         <span className="avatar-badge" title="Shared">
@@ -85,7 +95,7 @@ function useFolderMenu() {
       {
         label: 'Color',
         run: async () => {
-          const c = await ui.pickColor(f.color);
+          const c = await ui.pickColor(f.color, 'Folder color');
           if (c) done(await setFolderLook(f.id, { color: c }));
         },
       },
@@ -135,6 +145,13 @@ function useNoteMenu() {
         },
       },
       {
+        label: 'Color',
+        run: async () => {
+          const c = await ui.pickColor(n.color ?? null, 'Sticky note color', STICKY_COLORS, true);
+          if (c !== null) done(await setNoteColor(n.id, c || null));
+        },
+      },
+      {
         label: n.pinned ? 'Unpin' : 'Pin to top',
         run: async () => {
           done(await setNotePinned(n.id, !n.pinned));
@@ -170,7 +187,8 @@ function Row({ onTap, onHold, children }: { onTap(): void; onHold(): void; child
   );
 }
 
-const STICKY_COLORS = ['#fff1a6', '#ffd6e0', '#cfe6ff', '#d6f5cc', '#ffe1bd', '#e6dcff'];
+export const STICKY_COLORS = ['#fff1a6', '#ffd6e0', '#cfe6ff', '#d6f5cc', '#ffe1bd', '#e6dcff', '#c9f1ee', '#f6d1ff', '#ffe7a0', '#e2e8f0'];
+const AUTO_STICKY = STICKY_COLORS.slice(0, 6);
 
 function hash(s: string) {
   let h = 0;
@@ -200,13 +218,14 @@ function Sticky({
   note, onTap, onHold, current, small, mouseHold = true, extra,
 }: { note: Note; onTap(): void; onHold(): void; current?: boolean; small?: boolean; mouseHold?: boolean; extra?: React.HTMLAttributes<HTMLDivElement> & { [k: string]: unknown } }) {
   const hold = useHold(onHold, onTap, { mouseHold });
+  const board = useLiveQuery(() => (note.type === 'whiteboard' ? db.whiteboards.get(note.id) : undefined), [note.id, note.type]);
   const h = hash(note.id);
   const tilt = ((h % 7) - 3) * 0.6;
   return (
     <div
       {...extra}
       className={`sticky${small ? ' small' : ''}${current ? ' current' : ''}${extra?.className ? ` ${extra.className}` : ''}`}
-      style={{ '--sticky': STICKY_COLORS[h % STICKY_COLORS.length], '--tilt': `${tilt}deg` } as React.CSSProperties}
+      style={{ '--sticky': note.color || AUTO_STICKY[h % AUTO_STICKY.length], '--tilt': `${tilt}deg` } as React.CSSProperties}
       role="button"
       tabIndex={0}
       aria-label={`Note ${note.title}${note.pinned ? ', pinned' : ''}`}
@@ -218,7 +237,8 @@ function Sticky({
       }}
     >
       {note.pinned && <span className="sticky-pin"><Icon name="pin" size={12} /></span>}
-      <span className="sticky-title">{note.title}</span>
+      {board?.preview_image && <img className="sticky-board" src={board.preview_image} alt="" draggable={false} />}
+      <span className="sticky-title">{note.type === 'whiteboard' && !board?.preview_image ? <Icon name="board" size={12} /> : null}{note.title}</span>
     </div>
   );
 }

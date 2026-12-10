@@ -113,7 +113,7 @@ export function FriendsScreen() {
             <h2 className="section-title">Folder invites</h2>
             {(invites.items ?? []).map((i) => (
               <div key={i.invite_id} className="row card-row">
-                <span className="avatar small" style={{ background: i.folder_color }}><Icon name="group" size={18} /></span>
+                <span className="avatar" style={{ ['--c' as string]: i.folder_color, width: 40, height: 40 }}><Icon name="group" size={18} /></span>
                 <span className="row-main">
                   <span className="row-title">{i.folder_name}</span>
                   <span className="row-sub">from {i.inviter_name} · {i.members} {i.members === 1 ? 'person' : 'people'}</span>

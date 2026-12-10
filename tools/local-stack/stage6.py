@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 def psql(q): return subprocess.run(['psql','-h','/tmp/stack','-p','54322','-U','postgres','-d','postgres','-tAc',q],capture_output=True,text=True).stdout.strip()
 with sync_playwright() as p:
     b=p.chromium.launch()
-    for name,vp in [('phone',{'width':412,'height':860})]:
+    for name,vp in [('phone',{'width':412,'height':860}),('desktop',{'width':1280,'height':860})]:
         page=b.new_page(viewport=vp); errs=[]; page.on('pageerror', lambda e: errs.append(str(e)))
         page.goto('http://localhost:4173/')
         page.get_by_role('button', name='Create account').first.click(); s=int(time.time()*1000)%10**8
