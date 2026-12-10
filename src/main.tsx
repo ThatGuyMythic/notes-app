@@ -28,9 +28,11 @@ let kbHeight = 0;
 const fit = () => {
   const r = document.documentElement.style;
   const full = window.innerHeight;
-  const visible = Math.min(vv ? vv.height : full, full - kbHeight);
+  // (__kbTest lets the automated tests pretend a keyboard is open)
+  const kb = Math.max(kbHeight, (window as Window & { __kbTest?: number }).__kbTest ?? 0);
+  const visible = Math.min(vv ? vv.height : full, full - kb);
   r.setProperty('--app-h', `${Math.round(visible)}px`);
-  r.setProperty('--app-top', `${Math.round(vv && !kbHeight ? vv.offsetTop : 0)}px`);
+  r.setProperty('--app-top', `${Math.round(vv && !kb ? vv.offsetTop : 0)}px`);
   // keyboard open: the gesture-bar gap under the composer isn't needed
   document.documentElement.toggleAttribute('data-kb', visible < full - 120);
 };
@@ -56,6 +58,7 @@ const settle = () => {
 };
 document.addEventListener('focusin', settle);
 document.addEventListener('focusout', settle);
+window.addEventListener('kb-test', fit);
 fit();
 
 createRoot(document.getElementById('root')!).render(

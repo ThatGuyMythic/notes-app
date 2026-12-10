@@ -748,3 +748,13 @@ label.setting-row { display: block; padding: 6px 0; }
 .edit-version.restorable:active { transform: scale(0.98); }
 .auth-msg.small { font-size: 12.5px; }
 .auth .btn.wide + .btn.wide { margin-top: -4px; }
+
+/* Overlays fit the part of the screen the keyboard leaves visible (the keyboard lays
+   over the page, so "inset: 0" reached under it and hid sheets' text boxes). */
+.sheet-backdrop, .box-backdrop, .nav-backdrop, .viewer { inset: auto; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100%); }
+.sheet { max-height: calc(var(--app-h, 100vh) * 0.88); overflow-y: auto; }
+[data-kb] .sheet { padding-bottom: 10px; border-radius: 22px; margin-bottom: 6px; }
+[data-kb] .sheet-backdrop { align-items: flex-end; }
+/* sign-in screen: its own scroll area above the keyboard */
+.auth { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100%); overflow-y: auto; box-sizing: border-box; }
+[data-kb] .auth { padding-top: 4vh; }

@@ -7,7 +7,7 @@ import { reorderPins, toast, unpin } from '../lib/app';
 import { db } from '../lib/db';
 import { search } from '../lib/search';
 import type { Folder, Pin } from '../shared/types';
-import { usePrefs } from './hooks';
+import { HOLD_MS, usePrefs } from './hooks';
 import { useUi } from './ui';
 
 const keyOf = (p: Pin) => (p.kind === 'search' ? `s:${p.term.toLowerCase()}` : `f:${p.id}`);
@@ -91,7 +91,7 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
         st.held = true;
         navigator.vibrate?.(12);
         setOrder(pins.map(keyOf));
-      }, 400),
+      }, HOLD_MS),
     };
     press.current = st;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
