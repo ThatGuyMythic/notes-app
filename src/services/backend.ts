@@ -39,6 +39,8 @@ export interface Backend {
   resetPassword(email: string): Promise<void>;
   /** Sets a new password for the signed-in person. */
   setPassword(password: string): Promise<void>;
+  /** Called when this device's sign-in stopped working and couldn't be renewed. */
+  onAuthLost?(cb: () => void): () => void;
   /** Called when someone arrives from a "set a new password" email link. */
   onPasswordRecovery(cb: () => void): () => void;
   usernameAvailable(username: string): Promise<boolean>;
@@ -103,8 +105,43 @@ class SupabaseBackend implements Backend {
   readonly functionsUrl = `${url ?? ''}/functions/v1`;
   readonly publicKey = key ?? '';
   private sb: SupabaseClient | null = this.configured
-    ? createClient(url!, key!, { auth: { persistSession: true, autoRefreshToken: true } })
+    ? createClient(url!, key!, {
+        auth: { persistSession: true, autoRefreshToken: true },
+        // a 401 from the data API means this device's sign-in no longer works
+        // (e.g. "sign out everywhere" on another device): recover or ask to sign in again
+        global: {
+          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+            const res = await fetch(input, init);
+            if (res.status === 401 && /\/(rest|functions)\/v1\//.test(String(input instanceof Request ? input.url : input))) this.authTrouble();
+            return res;
+          },
+        },
+      })
     : null;
+
+  private lostListeners = new Set<() => void>();
+  private checking = false;
+  /** The sign-in stopped working: try to renew it; if that fails, sign out on this device only. */
+  private authTrouble() {
+    if (this.checking || !this.sb) return;
+    this.checking = true;
+    void (async () => {
+      try {
+        const { error } = await this.sb!.auth.refreshSession();
+        if (!error) return;
+        this.lostListeners.forEach((f) => f());
+        await this.sb!.auth.signOut({ scope: 'local' });
+      } finally {
+        setTimeout(() => (this.checking = false), 5000);
+      }
+    })();
+  }
+  onAuthLost(cb: () => void) {
+    this.lostListeners.add(cb);
+    return () => {
+      this.lostListeners.delete(cb);
+    };
+  }
 
   private get client() {
     if (!this.sb) throw new BackendError('Supabase is not configured (see README).', 'network');
@@ -169,7 +206,8 @@ class SupabaseBackend implements Backend {
   }
 
   async signOut() {
-    await this.client.auth.signOut();
+    // this device only: signing out here shouldn't sign you out on your other devices
+    await this.client.auth.signOut({ scope: 'local' });
   }
 
   async usernameAvailable(username: string) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { backend, endSession, startSession, wireSyncTriggers } from '../lib/app';
-import { requestPersistence } from '../lib/db';
+import { backend, endSession, signInExpired, startSession, wireSyncTriggers } from '../lib/app';
+import { getMeta, requestPersistence } from '../lib/db';
 import { Shell } from './Shell';
 import { UiProvider } from './ui';
 
@@ -12,6 +12,7 @@ export function App() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [ready, setReady] = useState(false);
   const [resetting, setResetting] = useState(ARRIVED_TO_RESET);
+  const [expired, setExpired] = useState(false);
   useEffect(() => backend.onPasswordRecovery(() => setResetting(true)), []);
 
   useEffect(() => {
@@ -19,13 +20,15 @@ export function App() {
     backend.currentUserId().then(async (id) => {
       if (!alive) return;
       if (id) await startSession(id);
+      // this device still has someone's notes but no sign-in: it ran out
+      else if (await getMeta<string>('userId')) setExpired(true);
       setUser(id);
       setReady(true);
     });
     const off = backend.onAuthChange(async (id) => {
       if (id) await startSession(id);
       setUser((prev) => {
-        if (prev && !id) void endSession();
+        if (prev && !id) void endSession(signInExpired);
         return id;
       });
     });
@@ -38,7 +41,7 @@ export function App() {
 
   if (!backend.configured) return <NotConfigured />;
   if (!ready) return <div className="splash" />;
-  if (!user) return <AuthScreen />;
+  if (!user) return <AuthScreen expired={expired || signInExpired} />;
   if (resetting) return <NewPasswordScreen onDone={() => { setResetting(false); history.replaceState(null, '', '/'); }} />;
   return (
     <UiProvider initial={{ name: 'home' }}>
@@ -107,7 +110,7 @@ function linkProblem(): string | null {
 // read as the app loads, before the sign-in library tidies the address
 const LINK_PROBLEM = typeof location !== 'undefined' ? linkProblem() : null;
 
-function AuthScreen() {
+function AuthScreen({ expired }: { expired: boolean }) {
   const [mode, setMode] = useState<'in' | 'up'>('in');
   // after signing up: waiting for the email link to be tapped (on any device)
   const [waiting, setWaiting] = useState(false);
@@ -115,7 +118,9 @@ function AuthScreen() {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [msg, setMsg] = useState<string | null>(LINK_PROBLEM);
+  const [msg, setMsg] = useState<string | null>(
+    LINK_PROBLEM ?? (expired ? 'You were signed out on this device (for example, by signing out everywhere). Sign in again; anything not yet sent is kept.' : null),
+  );
   const [busy, setBusy] = useState(false);
 
   // While waiting, try signing in now and then (and whenever the app comes back to the

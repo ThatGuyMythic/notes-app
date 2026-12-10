@@ -71,12 +71,20 @@ export async function startSession(id: string) {
 }
 let stopRemote: (() => void) | null = null;
 
-export async function endSession() {
+/** Signed out. Keeps this device's notes when the sign-in simply expired (`keepData`),
+ *  so unsent changes go up after signing in again as the same person. */
+export async function endSession(keepData = false) {
   stopRemote?.();
   stopRemote = null;
   userId = null;
-  await clearLocal();
+  if (!keepData) await clearLocal();
 }
+
+/** Set when the sign-in stopped working on its own (not the Sign out button). */
+export let signInExpired = false;
+backend.onAuthLost?.(() => {
+  signInExpired = true;
+});
 
 let wired = false;
 export function wireSyncTriggers() {
