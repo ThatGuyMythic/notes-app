@@ -1,5 +1,6 @@
 // Links tab: saved links in link folders (made with buttons here, not by chat).
 // Published Google Docs/Sheets open inside the app; everything else in the browser.
+import { FolderTile } from './FolderTile';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { createLinkFolder, deleteLink, deleteLinkFolder, saveLink, shareLinkToNote, toast, updateLinkFolder } from '../lib/app';
@@ -92,9 +93,13 @@ export function LinksScreen({ folderId }: { folderId?: string | null }) {
             <p>{here ? 'This folder is empty.' : 'Save links here with “New link”. Published Google Docs and Sheets open right inside the app.'}</p>
           </div>
         )}
-        {subs.map((f) => (
-          <LinkFolderRow key={f.id} f={f} folders={folders} ui={ui} done={done} />
-        ))}
+        {subs.length > 0 && (
+          <div className="folder-grid">
+            {subs.map((f) => (
+              <LinkFolderRow key={f.id} f={f} folders={folders} ui={ui} done={done} />
+            ))}
+          </div>
+        )}
         {links.map((l) => (
           <LinkRow key={l.id} l={l} folders={folders} ui={ui} />
         ))}
@@ -105,7 +110,7 @@ export function LinksScreen({ folderId }: { folderId?: string | null }) {
 
 function LinkFolderRow({ f, folders, ui, done }: { f: LinkFolder; folders: LinkFolder[]; ui: Ui; done(e: string | null): void }) {
   const count = useLiveQuery(() => db.saved_links.where('link_folder_id').equals(f.id).count(), [f.id]);
-  const hold = useHold(() =>
+  const menu = () =>
     ui.actions(f.name, [
       { label: 'Rename', run: async () => { const n = await ui.prompt('Rename link folder', f.name, 'Rename'); if (n) done(await updateLinkFolder(f.id, { name: n })); } },
       { label: 'Color', run: async () => { const c = await ui.pickColor(f.color); if (c) done(await updateLinkFolder(f.id, { color: c })); } },
@@ -124,14 +129,9 @@ function LinkFolderRow({ f, folders, ui, done }: { f: LinkFolder; folders: LinkF
           if (await ui.confirm(`“${f.name}”, its folders and every link in them will be deleted permanently.`)) done(await deleteLinkFolder(f.id));
         },
       },
-    ]),
-    () => ui.push({ name: 'links', folder: f.id }),
-  );
+    ]);
   return (
-    <button className="row link-folder" {...hold}>
-      <span className="avatar" style={{ ['--c' as string]: f.color, width: 40, height: 40 }}><Icon name="folder" size={18} /></span>
-      <span className="row-main"><span className="row-title">{f.name}</span><span className="row-sub">{count ?? 0} link{count === 1 ? '' : 's'}</span></span>
-    </button>
+    <FolderTile name={f.name} color={f.color} sub={`${count ?? 0} link${count === 1 ? '' : 's'}`} onTap={() => ui.push({ name: 'links', folder: f.id })} onHold={menu} />
   );
 }
 
@@ -168,7 +168,7 @@ function LinkRow({ l, folders, ui }: { l: SavedLink; folders: LinkFolder[]; ui: 
   const embed = embedUrl(l.url);
   return (
     <button className="row link-row" {...hold}>
-      <span className="avatar link" style={{ width: 40, height: 40 }}><Icon name={embed ? 'note' : 'links'} size={18} /></span>
+      <span className="link-emoji" aria-hidden="true">🔗</span>
       <span className="row-main">
         <span className="row-title">{l.title}</span>
         <span className="row-sub">{host(l.url)}{embed && l.view_mode !== 'browser' ? ' · opens here' : ''}</span>

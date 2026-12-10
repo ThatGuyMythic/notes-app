@@ -722,3 +722,24 @@ label.setting-row { display: block; padding: 6px 0; }
 .edit-version.current { background: var(--accent-soft); box-shadow: none; }
 .edit-meta { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .edit-body { white-space: pre-wrap; word-break: break-word; }
+
+/* folder grids: folder icons with names underneath (5 across on a phone) */
+.folder-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 4px; padding: 14px 8px 24px; }
+@media (min-width: 700px) { .folder-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 10px; padding: 18px 16px; } }
+.folder-tile { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 6px 2px; border-radius: 14px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transition: transform 0.35s var(--spring), background-color 0.2s; animation: item-in-up 0.36s var(--ease) both; }
+.folder-tile:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+.folder-tile[data-pressing] { transform: scale(0.92); }
+.folder-tile[data-held] { transform: scale(1.06); }
+.ft-name { font-size: 12px; font-weight: 500; line-height: 1.2; text-align: center; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.ft-name svg { vertical-align: -1px; margin-right: 2px; color: var(--muted); }
+.ft-sub { font-size: 10.5px; color: var(--muted); margin-top: -3px; }
+.folder-icon { position: relative; display: grid; place-items: center; flex: none; }
+.folder-icon > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 3px 4px color-mix(in srgb, var(--c) 45%, transparent)); }
+.fi-back { fill: color-mix(in srgb, var(--c) 72%, black); }
+.fi-front { fill: var(--c); }
+.fi-gloss { fill: #fff; opacity: 0.28; }
+.fi-glyph { position: relative; margin-top: 18%; color: #fff; font-weight: 700; line-height: 1; text-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
+.folder-icon .avatar-badge { right: -6px; bottom: -5px; padding: 4px; }
+.link-list .folder-grid { padding-bottom: 6px; }
+.link-emoji { font-size: 24px; width: 40px; text-align: center; flex: none; line-height: 40px; }

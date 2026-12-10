@@ -38,7 +38,7 @@ with sync_playwright() as p:
         page.get_by_placeholder('Title (optional)').fill('Spec doc'); page.locator('.sheet-form button.primary').click(); page.wait_for_timeout(600)
         page.locator('.chip-btn', has_text='New link').click(); page.wait_for_timeout(300)
         page.get_by_placeholder('Address, e.g. docs.google.com/…').fill('example.com/page'); page.locator('.sheet-form button.primary').click(); page.wait_for_timeout(600)
-        print(name,'links rows:', [t.replace('\n',' | ') for t in page.locator('.link-list .row').all_inner_texts()])
+        print(name,'links rows:', [t.replace('\n',' | ') for t in page.locator('.link-list .row, .link-list .folder-tile').all_inner_texts()])
         page.screenshot(path=f'/tmp/links_{name}.png')
         page.locator('.link-row', has_text='Spec doc').click(); page.wait_for_timeout(600)
         print(name,'embedded:', page.locator('iframe.link-frame').get_attribute('src') if page.locator('iframe.link-frame').count() else None)

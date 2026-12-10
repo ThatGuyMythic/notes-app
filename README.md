@@ -241,6 +241,6 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - In shared folders a note title may match a folder name (the database only checks titles within
   the folder there); the app still applies the stricter rule when you name things.
 - Notifications: friend requests, invites, someone joining or leaving.
-- **Look**: Kitt name and logo; glossy buttons, frosted bars, spring animations; folder icons are
+- **Look**: Kitt name and logo (the owner's raccoon art, "TGM" removed from the hat); folders show as folder icons with names underneath, 5 across on a phone; saved links show a 🔗; glossy buttons, frosted bars, spring animations; folder icons are
   glossy tiles with a pattern of their own; folders and sticky notes take any color.
 

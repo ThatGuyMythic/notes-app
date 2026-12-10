@@ -11,6 +11,7 @@ import { folderPath, versionPosition } from '../shared/resolver';
 import type { Folder, Note, SavedLink } from '../shared/types';
 import type { ViewFolder } from '../lib/folders';
 import { MembersSheet, ShareSheet } from './Friends';
+import { FolderTile } from './FolderTile';
 import { leaveFolder } from '../lib/sharing';
 import { Chat } from './Chat';
 import { Icon } from './Icon';
@@ -176,15 +177,6 @@ function useNoteMenu() {
       },
     ]);
   };
-}
-
-function Row({ onTap, onHold, children }: { onTap(): void; onHold(): void; children: React.ReactNode }) {
-  const hold = useHold(onHold, onTap);
-  return (
-    <div className="row" role="button" tabIndex={0} {...hold} onKeyDown={(e) => e.key === 'Enter' && onTap()}>
-      {children}
-    </div>
-  );
 }
 
 export const STICKY_COLORS = ['#fff1a6', '#ffd6e0', '#cfe6ff', '#d6f5cc', '#ffe1bd', '#e6dcff', '#c9f1ee', '#f6d1ff', '#ffe7a0', '#e2e8f0'];
@@ -569,17 +561,21 @@ export function FoldersTab() {
         <button className="icon-btn" aria-label="New folder" onClick={add}><Icon name="plus" /></button>
         <NavButton />
       </header>
-      <div className="list">
-        {top.map((f) => (
-          <Row key={f.id} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => menu(f, folders)}>
-            <FolderAvatar folder={f} />
-            <div className="row-main">
-              <div className="row-title">{f.name}</div>
-              <div className="row-sub">{activity?.get(f.id)?.preview || 'Empty'}</div>
-            </div>
-            <div className="row-time">{activity?.get(f.id) ? timeLabel(activity.get(f.id)!.at) : ''}</div>
-          </Row>
-        ))}
+      <div className="scroll">
+        <div className="folder-grid">
+          {top.map((f) => (
+            <FolderTile
+              key={f.id}
+              name={f.name}
+              color={f.color}
+              glyph={f.avatar}
+              shared={f.shared}
+              pinned={f.pinned}
+              onTap={() => ui.push({ name: 'folder', id: f.id })}
+              onHold={() => menu(f, folders)}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );

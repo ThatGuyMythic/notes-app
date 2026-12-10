@@ -22,7 +22,7 @@ with sync_playwright() as p:
             else: page.locator('.sidebar button', has_text='Folders').first.click()
             page.wait_for_timeout(900)
             page.screenshot(path=f'/tmp/look_folders_{name}_{theme}.png')
-            page.locator('.row-title').get_by_text('trip', exact=True).click(); page.wait_for_timeout(900); page.screenshot(path=f'/tmp/look_trip_{name}_{theme}.png')
+            page.locator('.ft-name').get_by_text('trip', exact=True).click(); page.wait_for_timeout(900); page.screenshot(path=f'/tmp/look_trip_{name}_{theme}.png')
             page.locator('.sticky', has_text='packing').click(button='right'); page.wait_for_timeout(400)
             page.locator('.sheet button', has_text='Color').click(); page.wait_for_timeout(500)
             page.screenshot(path=f'/tmp/look_colors_{name}_{theme}.png')

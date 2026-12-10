@@ -21,18 +21,42 @@ const updateSW = registerSW({
 // part still visible. Letting the browser resize the window instead showed the installed
 // app's light window background as a strip above the keyboard in dark mode.
 const vv = window.visualViewport;
+// Chrome on Android also reports the keyboard through the VirtualKeyboard API; some
+// installed apps never shrink visualViewport, so the keyboard covered the composer.
+const vk = (navigator as Navigator & { virtualKeyboard?: EventTarget & { overlaysContent: boolean; boundingRect: DOMRect } }).virtualKeyboard;
+let kbHeight = 0;
+const fit = () => {
+  const r = document.documentElement.style;
+  const full = window.innerHeight;
+  const visible = Math.min(vv ? vv.height : full, full - kbHeight);
+  r.setProperty('--app-h', `${Math.round(visible)}px`);
+  r.setProperty('--app-top', `${Math.round(vv && !kbHeight ? vv.offsetTop : 0)}px`);
+  // keyboard open: the gesture-bar gap under the composer isn't needed
+  document.documentElement.toggleAttribute('data-kb', visible < full - 120);
+};
+if (vk) {
+  vk.overlaysContent = true;
+  vk.addEventListener('geometrychange', () => {
+    kbHeight = vk.boundingRect.height;
+    fit();
+  });
+}
 if (vv) {
-  const fit = () => {
-    const r = document.documentElement.style;
-    r.setProperty('--app-h', `${Math.round(vv.height)}px`);
-    r.setProperty('--app-top', `${Math.round(vv.offsetTop)}px`);
-    // keyboard open: the gesture-bar gap under the composer isn't needed
-    document.documentElement.toggleAttribute('data-kb', vv.height < window.innerHeight - 120);
-  };
   vv.addEventListener('resize', fit);
   vv.addEventListener('scroll', fit);
-  fit();
 }
+window.addEventListener('resize', fit);
+// the keyboard slides in after focus; check again while it does, then keep the field in view
+const settle = () => {
+  for (const t of [60, 180, 350, 600, 900]) setTimeout(fit, t);
+  setTimeout(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (el && /^(TEXTAREA|INPUT)$/.test(el.tagName)) el.scrollIntoView({ block: 'nearest' });
+  }, 650);
+};
+document.addEventListener('focusin', settle);
+document.addEventListener('focusout', settle);
+fit();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
