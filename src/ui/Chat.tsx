@@ -173,6 +173,7 @@ export function Chat(p: ChatProps) {
     const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
       ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', disabled: !can.edit, hint: can.edit ? undefined : 'not allowed here', run: () => startEditing(e) }]),
+      ...(e.edited_at && (e.type === 'text' || e.type === 'checklist') ? [{ label: 'See edits', run: () => ui.show(<EditsSheet entry={e} onClose={ui.close} />) }] : []),
       ...ds.map((d) => ({
         label: `Remove date ${describeDate(d, todayStr())}`,
         run: async () => {
@@ -237,7 +238,7 @@ export function Chat(p: ChatProps) {
                     ? await editChecklist(it.entry, text)
                     : it.entry.type === 'media'
                       ? await editCaption(it.entry.id, text)
-                      : await editTextEntry(it.entry.id, text, shared ? it.entry.body : undefined),
+                      : await editTextEntry(it.entry.id, text),
                 );
               }}
             />
@@ -478,3 +479,35 @@ function LinkCard({ body }: { body: string }) {
     </button>
   );
 }
+
+/** Every version of a bubble, newest first, with who wrote each and when. */
+function EditsSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+  const live = useLiveQuery(() => db.entries.get(entry.id), [entry.id]) ?? entry;
+  const edits = useLiveQuery(() => db.entry_edits.where('entry_id').equals(entry.id).toArray(), [entry.id]) ?? [];
+  const names = useLiveQuery(async () => new Map((await db.profiles.toArray()).map((p) => [p.id, p.display_name || p.username])), []) ?? new Map<string, string>();
+  const me = currentUser();
+  const who = (id: string | null | undefined) => (id ? (id === me ? 'You' : names.get(id) ?? 'Someone') : 'Someone');
+  const versions = [
+    { key: 'now', body: live.body, by: live.edited_by ?? (edits.length ? null : live.author_id), at: live.edited_at ?? live.created_at, current: true },
+    ...[...edits]
+      .sort((a, b) => b.written_at.localeCompare(a.written_at) || b.created_at.localeCompare(a.created_at))
+      .map((x) => ({ key: x.id, body: x.body, by: x.written_by, at: x.written_at, current: false })),
+  ];
+  return (
+    <Sheet title="Edits" onClose={onClose}>
+      <div className="actions scroll edits">
+        {versions.length === 1 && <p className="hint">The earlier versions arrive with the next sync.</p>}
+        {versions.map((v, i) => (
+          <div key={v.key} className={`edit-version${v.current ? ' current' : ''}`}>
+            <div className="edit-meta">
+              <strong>{who(v.by)}</strong> · {timeLabel(v.at)}
+              {v.current ? ' · now' : i === versions.length - 1 ? ' · original' : ''}
+            </div>
+            <div className="edit-body">{plainText(v.body)}</div>
+          </div>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+

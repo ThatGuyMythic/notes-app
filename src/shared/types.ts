@@ -72,6 +72,19 @@ export interface Entry {
   body: string;
   created_at: string;
   edited_at: string | null;
+  /** Who made the latest edit (set by the server). */
+  edited_by?: string | null;
+  updated_at: string;
+}
+
+/** An earlier text of a bubble: what it said, who wrote that, and when. */
+export interface EntryEdit {
+  id: string;
+  entry_id: string;
+  body: string;
+  written_by: string | null;
+  written_at: string;
+  created_at: string;
   updated_at: string;
 }
 
@@ -217,7 +230,8 @@ export type SyncedTable =
   | 'note_dates'
   | 'whiteboards'
   | 'link_folders'
-  | 'saved_links';
+  | 'saved_links'
+  | 'entry_edits';
 
 /** Tables the client may write through apply_batch. */
 export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media' | 'note_dates' | 'whiteboards' | 'link_folders' | 'saved_links';

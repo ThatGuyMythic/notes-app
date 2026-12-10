@@ -6,7 +6,7 @@ import { db } from '../lib/db';
 import { refreshPushSubscription } from '../services/push';
 import { LinksScreen, LinkViewScreen } from './Links';
 import { WhiteboardsTab } from './Whiteboard';
-import { NotificationsScreen, useOpenFromNotifications } from './Notifications';
+import { NotificationsScreen, useDeletionNotices, useOpenFromNotifications } from './Notifications';
 import { usePrefs } from './hooks';
 import { NavProvider, Sidebar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from './Screens';
@@ -65,6 +65,7 @@ export function Shell() {
   useTheme();
   useDeviceSetup();
   useOpenFromNotifications();
+  useDeletionNotices();
   const ui = useUi();
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [update, setUpdate] = useState<(() => void) | null>(null);

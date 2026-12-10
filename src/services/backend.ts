@@ -53,7 +53,7 @@ export interface Backend {
 
 export interface AppNotification {
   id: string;
-  kind: 'reminder' | 'invite' | 'friend' | 'system';
+  kind: 'reminder' | 'invite' | 'friend' | 'system' | 'deleted';
   title: string;
   body: string;
   route: Record<string, string> | null;

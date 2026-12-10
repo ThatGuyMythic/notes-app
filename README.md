@@ -232,9 +232,12 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
   (their files are copied in storage on that person's next sync). Sub-folders they made inside the
   shared folder stay there with the owner.
 - In shared folders bubbles sit on their author's side with names above other people's, and the
-  flip button is hidden. Editing a bubble holds a lock (2 minutes without activity frees it). An
-  edit made offline to a bubble someone else changed meanwhile is added as a new bubble, so
-  nothing is lost.
+  flip button is hidden. Editing a bubble holds a lock (2 minutes without activity frees it).
+- **Edit history** (owner's request): every earlier text of a bubble is kept (`entry_edits`), and
+  "See edits" in an edited bubble's hold menu shows every version, who wrote it and when. When two
+  edits clash (one made offline), the newest is shown and the other is in the history.
+- **Deleted messages**: when someone else deletes a message you wrote, the next time you open the
+  app it says who ("Sam deleted 2 of your messages") — not which message. It isn't pushed.
 - In shared folders a note title may match a folder name (the database only checks titles within
   the folder there); the app still applies the stricter rule when you name things.
 - Notifications: friend requests, invites, someone joining or leaving.

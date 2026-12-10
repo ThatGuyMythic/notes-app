@@ -349,10 +349,10 @@ export async function deleteNote(id: string) {
   return r;
 }
 
-/** `base` is the text the edit started from: if someone else changed the bubble meanwhile, the server keeps both. */
-export async function editTextEntry(id: string, body: string, base?: string) {
+/** Every earlier text is kept on the server (see "See edits"). */
+export async function editTextEntry(id: string, body: string) {
   if (!body.trim()) return "A bubble can't be empty. Delete it instead.";
-  return run([{ t: 'entries', op: 'update', row: { id, body, edited_at: new Date().toISOString(), ...(base !== undefined ? { _base_body: base } : {}) } }]);
+  return run([{ t: 'entries', op: 'update', row: { id, body, edited_at: new Date().toISOString() } }]);
 }
 
 /** Edit a checklist: `text` is the list name on line 1, then one item per line ("- " optional). */

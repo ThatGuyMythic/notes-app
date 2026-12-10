@@ -72,6 +72,7 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
+  const firedAt = useRef(0);
   const [pressing, setPressing] = useState(false);
   const [popped, setPopped] = useState(false);
   const clear = () => {
@@ -81,6 +82,7 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   };
   const fire = () => {
     held.current = true;
+    firedAt.current = Date.now();
     setPressing(false);
     setPopped(true);
     setTimeout(() => setPopped(false), 320);
@@ -120,7 +122,8 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   };
   const onContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!held.current) {
+    // a touch hold that just opened the menu also sends contextmenu; any other right-click opens it
+    if (Date.now() - firedAt.current > 800) {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       fire();

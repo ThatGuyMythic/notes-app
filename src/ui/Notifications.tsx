@@ -48,6 +48,38 @@ function useUnread() {
   return n;
 }
 
+/**
+ * When the app opens: tell me who deleted my messages since last time
+ * ("Sam deleted 2 of your messages"), then mark those notices seen.
+ */
+export function useDeletionNotices() {
+  useEffect(() => {
+    let busy = false;
+    const check = async () => {
+      if (busy || document.visibilityState !== 'visible' || !backend.configured || !navigator.onLine) return;
+      busy = true;
+      try {
+        const list = (await backend.notifications(50)).filter((n) => n.kind === 'deleted' && !n.read_at);
+        if (list.length) {
+          toast(list.map((n) => n.title).join(' · '));
+          await backend.markRead(list.map((n) => n.id));
+          void refreshUnread();
+        }
+      } catch {
+        /* offline or signed out: next time */
+      } finally {
+        busy = false;
+      }
+    };
+    const t = setTimeout(check, 1500);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+}
+
 export function BellButton() {
   const ui = useUi();
   const n = useUnread();
@@ -136,7 +168,7 @@ export function NotificationsScreen() {
               if (n.route && 'name' in n.route) ui.push(n.route as unknown as Route);
             }}
           >
-            <Icon name={n.kind === 'reminder' ? 'bell' : n.kind === 'invite' ? 'folder' : n.kind === 'friend' ? 'friends' : 'note'} size={18} />
+            <Icon name={n.kind === 'reminder' ? 'bell' : n.kind === 'invite' ? 'folder' : n.kind === 'friend' ? 'friends' : n.kind === 'deleted' ? 'trash' : 'note'} size={18} />
             <span className="notif-main">
               <span className="notif-title">{n.title}</span>
               {n.body && <span className="notif-body">{n.body}</span>}

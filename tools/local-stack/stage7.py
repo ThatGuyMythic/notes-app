@@ -75,8 +75,20 @@ with sync_playwright() as p:
     print('B lock toast:', B.locator('.toast').last.inner_text() if B.locator('.toast').count() else None, '| B editing:', B.locator('.bubble.editing').count())
     A.locator('.bubble.editing textarea').fill('book flights + hotel'); A.locator('.bubble.editing button.primary').click(); A.wait_for_timeout(1500)
     print('server edit:', psql("select body from public.entries where body like 'book flights%'"), '| locks left:', psql('select count(*) from public.edit_locks'))
+    # history: B edits A's bubble; A sees every version
+    sync(B)
+    B.locator('.bubble', has_text='book flights + hotel').click(button='right'); B.wait_for_timeout(300); B.locator('.sheet button', has_text='Edit').first.click(); B.wait_for_timeout(1000)
+    B.locator('.bubble.editing textarea').fill('book flights + hotel + car'); B.locator('.bubble.editing button.primary').click(); B.wait_for_timeout(1500)
+    print('one bubble only:', psql(f"select count(*) from public.entries e join public.profiles p on p.id=e.author_id where p.username='amy{s}' and body like 'book flights%'"), '| history rows:', psql(f"select count(*) from public.entry_edits x join public.entries e on e.id=x.entry_id join public.profiles p on p.id=e.author_id where p.username='amy{s}'"))
+    sync(A); A.wait_for_timeout(500)
+    A.locator('.bubble', has_text='book flights + hotel + car').click(button='right'); A.wait_for_timeout(300); A.locator('.sheet button', has_text='See edits').click(); A.wait_for_timeout(800)
+    print('A sees versions:', [t.replace('\n', ' | ') for t in A.locator('.edit-version').all_inner_texts()])
+    A.screenshot(path=f'/tmp/s7_edits_{SIZE}.png'); A.keyboard.press('Escape'); A.wait_for_timeout(300)
+    # B deletes A's bubble; A is told who when opening the app
+    B.locator('.bubble', has_text='book flights + hotel + car').click(button='right'); B.wait_for_timeout(300); B.locator('.sheet button', has_text='Delete').click(); B.wait_for_timeout(300); B.locator('.sheet button.danger').last.click(); B.wait_for_timeout(2000)
+    A.reload(); A.wait_for_selector('.composer textarea'); A.wait_for_timeout(3500)
+    print('A told on open:', A.locator('.toast').all_inner_texts())
     # permissions: A turns off B's delete
-    A.locator('header.top button[aria-label=Back]').first.click(); A.wait_for_timeout(400)
     go(A, 'Folders'); A.locator('.row', has_text='trip').first.click(button='right'); A.wait_for_timeout(300)
     A.locator('.sheet button', has_text='People').click(); A.wait_for_timeout(600)
     print('A members sheet:', A.locator('.member').count(), 'people')

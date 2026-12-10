@@ -206,19 +206,43 @@ describe('sharing a folder', () => {
     expect((await q(C, `select public.acquire_edit_lock($1) as r`, [id(5)]))[0].r.ok).toBe(false);
   });
 
-  it('an offline edit of a bubble someone else changed keeps both', async () => {
+  it('every edit is kept as history anyone in the folder can see; the newest edit shows', async () => {
     await seedTrip();
     await share();
-    await as(db, A, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), body: 'amy changed it' } }]));
-    // B edited the old text while offline
-    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), body: 'bea offline edit', _base_body: `see ⟦n:${id(3)}|plan⟧` } }]));
-    expect((await q(A, `select body from public.entries where version_id = $1 and type = 'text' order by created_at`, [id(4)])).map((r) => r.body)).toEqual([
-      'amy changed it',
-      'bea offline edit',
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), body: 'amy changed it', edited_at: ts() } }]));
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), body: 'bea changed it', edited_at: ts() } }]));
+    expect(await q(A, `select body, edited_by from public.entries where id = $1`, [id(5)])).toEqual([{ body: 'bea changed it', edited_by: B }]);
+    expect(await q(B, `select body, written_by from public.entry_edits where entry_id = $1 order by created_at`, [id(5)])).toEqual([
+      { body: `see ⟦n:${id(3)}|plan⟧`, written_by: A },
+      { body: 'amy changed it', written_by: A },
     ]);
-    // without a conflict it's a normal edit
-    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), body: 'fine', _base_body: 'amy changed it' } }]));
-    expect(await q(A, `select body from public.entries where id = $1`, [id(5)])).toEqual([{ body: 'fine' }]);
+    // only one bubble, no copies
+    expect(await q(A, `select count(*)::int as n from public.entries where version_id = $1 and type = 'text'`, [id(4)])).toEqual([{ n: 1 }]);
+    // nobody can write history or fake who edited
+    await expect(call(B, `insert into public.entry_edits (entry_id, body, written_at) values ($1, 'x', now())`, [id(5)])).rejects.toThrow();
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(5), edited_by: A } }]));
+    expect(await q(A, `select edited_by from public.entries where id = $1`, [id(5)])).toEqual([{ edited_by: B }]);
+    // strangers see none of it
+    expect(await q(C, `select count(*)::int as n from public.entry_edits`)).toEqual([{ n: 0 }]);
+  });
+
+  it('when someone deletes your message you get a notice saying who (counting up), not pushed', async () => {
+    await seedTrip();
+    await share();
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(5) }]));
+    expect(await q(A, `select kind, title, pushed_at is not null as quiet from public.notifications where kind = 'deleted'`)).toEqual([
+      { kind: 'deleted', title: 'bea deleted your message', quiet: true },
+    ]);
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(6) }]));
+    expect((await q(A, `select title from public.notifications where kind = 'deleted'`))[0].title).toBe('bea deleted 2 of your messages');
+    // once seen, it starts again from one
+    await call(A, `update public.notifications set read_at = now()`);
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(9) }]));
+    expect((await q(A, `select title from public.notifications where kind = 'deleted'`))[0].title).toBe('bea deleted your message');
+    // deleting your own messages tells nobody
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'insert', row: { id: id(90), version_id: id(4), author_id: B, side: 'right', type: 'text', body: 'mine', created_at: ts() } }]));
+    await as(db, B, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(90) }]));
+    expect(await q(B, `select count(*)::int as n from public.notifications where kind = 'deleted'`)).toEqual([{ n: 0 }]);
   });
 });
 

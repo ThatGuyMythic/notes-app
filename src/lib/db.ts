@@ -2,7 +2,7 @@
 // first; the sync layer copies changes to and from Supabase.
 import Dexie, { type Table } from 'dexie';
 import type { UndoRecord } from './undo';
-import type { LinkFolder, SavedLink, Whiteboard, NoteDate, Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
+import type { EntryEdit, LinkFolder, SavedLink, Whiteboard, NoteDate, Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
   seq?: number;
@@ -59,6 +59,7 @@ export interface Meta {
 
 export class LocalDb extends Dexie {
   profiles!: Table<Profile, string>;
+  entry_edits!: Table<EntryEdit, string>;
   folders!: Table<Folder, string>;
   folder_members!: Table<FolderMember, [string, string]>;
   notes!: Table<Note, string>;
@@ -101,6 +102,7 @@ export class LocalDb extends Dexie {
     this.version(3).stores({ undo_log: 'msgId, at' });
     this.version(4).stores({ note_dates: 'id, version_id, entry_id, start_date' });
     this.version(5).stores({ whiteboards: 'note_id, updated_at', link_folders: 'id, parent_id', saved_links: 'id, link_folder_id' });
+    this.version(6).stores({ entry_edits: 'id, entry_id' });
   }
 }
 
@@ -108,7 +110,7 @@ export const db = new LocalDb();
 
 export const DATA_TABLES = [
   'profiles', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'settings', 'media', 'note_dates',
-  'whiteboards', 'link_folders', 'saved_links',
+  'whiteboards', 'link_folders', 'saved_links', 'entry_edits',
 ] as const;
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
