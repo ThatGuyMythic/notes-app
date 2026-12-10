@@ -35,7 +35,7 @@ export function NavButton() {
 
 const TABS: { route: Route; label: string; icon: string }[] = [
   { route: { name: 'home' }, label: 'Chat', icon: 'chat' },
-  { route: { name: 'soon', tab: 'calendar' }, label: 'Calendar', icon: 'calendar' },
+  { route: { name: 'calendar' }, label: 'Calendar', icon: 'calendar' },
   { route: { name: 'folders' }, label: 'Folders', icon: 'folder' },
   { route: { name: 'soon', tab: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
   { route: { name: 'soon', tab: 'links' }, label: 'Links', icon: 'links' },

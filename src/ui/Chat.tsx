@@ -1,11 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  currentUser, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
+  currentUser, deleteDate, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
-import type { Entry, EntryItem, Folder, Media, Side } from '../shared/types';
+import type { Entry, EntryItem, Folder, Media, NoteDate, Side } from '../shared/types';
+import { describeDate } from '../shared/dates';
+import { fromEditable, hasLinks, type LinkDraft, plainText, segments, toEditable } from '../shared/links';
+import { Icon } from './Icon';
 import { Composer } from './Composer';
 import { timeLabel, useHold, usePrefs } from './hooks';
 import { MediaGroup } from './Media';
@@ -80,7 +83,8 @@ export function Chat(p: ChatProps) {
     }
     const replies = await db.replies.where('thread').equals(p.thread).toArray();
     const mediaRows = await db.media.where('entry_id').anyOf(entries.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
-    return { entries, items, replies, mediaRows };
+    const dates = entries.length ? await db.note_dates.where('entry_id').anyOf(entries.map((e) => e.id)).toArray() : [];
+    return { entries, items, replies, mediaRows, dates };
   }, [p.noteId, p.versionId, p.thread]);
 
   const list: Item[] = [
@@ -90,7 +94,9 @@ export function Chat(p: ChatProps) {
 
   const mediaOf = (id: string) => (data?.mediaRows ?? []).filter((m) => m.entry_id === id);
   const itemsOf = (id: string) => (data?.items ?? []).filter((i) => i.entry_id === id).sort((a, b) => a.position - b.position);
+  const datesOf = (id: string) => (data?.dates ?? []).filter((d) => d.entry_id === id).sort((a, b) => a.start_date.localeCompare(b.start_date));
   const mergeEntry = data?.entries.find((e) => e.id === mergeId);
+  const mergeText = mergeEntry ? plainText(mergeEntry.body) || 'date' : '';
 
   // stay pinned to the bottom unless the user scrolled up
   useLayoutEffect(() => {
@@ -102,7 +108,7 @@ export function Chat(p: ChatProps) {
     setMergeId(null);
   }, [p.noteId, p.versionId, p.thread]);
 
-  async function onSend(text: string, files: File[]) {
+  async function onSend(text: string, files: File[], links: LinkDraft[]) {
     stick.current = true;
     // a bubble picked with "Merge into this" takes the next message, + or not
     if (mergeId && files.length === 0 && !text.trim().startsWith('+')) text = `+${text.replace(/^\s+/, '')}`;
@@ -111,6 +117,7 @@ export function Chat(p: ChatProps) {
       { mode: p.mode, folderId: p.folderId, noteId: p.mode === 'note' ? p.noteId : null, versionId: p.mode === 'note' ? p.versionId : null, side, mergeTargetId: mergeId },
       { thread: p.thread, displayedNoteId: p.noteId },
       files,
+      links,
     );
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
     if (plan.navigate && plan.open) {
@@ -132,8 +139,17 @@ export function Chat(p: ChatProps) {
   function bubbleMenu(e: Entry) {
     const isMedia = e.type === 'media';
     const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
+    const ds = datesOf(e.id);
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
       { label: isMedia ? 'Edit caption' : 'Edit', run: () => setEditing(e.id) },
+      ...ds.map((d) => ({
+        label: `Remove date ${describeDate(d, todayStr())}`,
+        run: async () => {
+          if (await ui.confirm(`The date ${describeDate(d, todayStr())} will be removed from this bubble${d.reminder ? ' (and its reminder)' : ''}. This is permanent.`, 'Remove date')) {
+            await report(await deleteDate(d.id));
+          }
+        },
+      })),
       ...(isMedia
         ? mine.length
           ? [{ label: 'Regenerate display copies', hint: 'Uses your quality setting', run: () => media.regenerate(mine.map((m) => m.id)) }]
@@ -170,6 +186,7 @@ export function Chat(p: ChatProps) {
               entry={it.entry}
               items={itemsOf(it.entry.id)}
               media={mediaOf(it.entry.id)}
+              dates={datesOf(it.entry.id)}
               selected={mergeId === it.entry.id}
               editing={editing === it.entry.id}
               onHold={() => bubbleMenu(it.entry)}
@@ -208,7 +225,7 @@ export function Chat(p: ChatProps) {
         side={side}
         onFlip={() => setSide((s) => (s === 'right' ? 'left' : 'right'))}
         merging={!!mergeEntry}
-        mergeLabel={mergeEntry ? (mergeEntry.type === 'checklist' ? `list “${mergeEntry.body}”` : `“${mergeEntry.body.slice(0, 20)}${mergeEntry.body.length > 20 ? '…' : ''}”`) : null}
+        mergeLabel={mergeEntry ? (mergeEntry.type === 'checklist' ? `list “${mergeEntry.body}”` : `“${mergeText.slice(0, 20)}${mergeText.length > 20 ? '…' : ''}”`) : null}
         onClearMerge={() => setMergeId(null)}
         onSend={onSend}
         uploadLimitMb={prefs.uploadLimitMb}
@@ -235,6 +252,7 @@ interface BubbleProps {
   entry: Entry;
   items: EntryItem[];
   media: Media[];
+  dates: NoteDate[];
   selected: boolean;
   editing: boolean;
   onHold(): void;
@@ -242,9 +260,14 @@ interface BubbleProps {
   onDoneEditing(text: string | null): void;
 }
 
-function Bubble({ entry, items, media: mediaRows, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
+function Bubble({ entry, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
   const hold = useHold(onHold);
-  const initial = entry.type === 'checklist' ? [entry.body, ...items.map((i) => `- ${i.text}`)].join('\n') : entry.body;
+  const ui = useUi();
+  // links show as "#work" while editing and go back to links on save
+  const editable = toEditable(entry.body);
+  // a date already shown inside the text (a date link) doesn't get a second chip
+  const chipDates = dates.filter((d) => !entry.body.includes(`⟦d:${d.start_date}|`) || d.reminder || d.repeats_yearly || d.end_date);
+  const initial = entry.type === 'checklist' ? [entry.body, ...items.map((i) => `- ${i.text}`)].join('\n') : editable.text;
   const [draft, setDraft] = useState(initial);
   useEffect(() => {
     if (editing) setDraft(initial);
@@ -259,13 +282,13 @@ function Bubble({ entry, items, media: mediaRows, selected, editing, onHold, onT
             <textarea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(10, draft.split('\n').length + 1)} />
             <div className="row-buttons">
               <button className="btn" onClick={() => onDoneEditing(null)}>Cancel</button>
-              <button className="btn primary" onClick={() => onDoneEditing(draft)}>Save</button>
+              <button className="btn primary" onClick={() => onDoneEditing(entry.type === 'checklist' ? draft : fromEditable(draft, editable.links))}>Save</button>
             </div>
           </div>
         ) : entry.type === 'media' ? (
           <>
             <MediaGroup items={mediaRows} caption={entry.body} />
-            {entry.body && <div className="text caption">{entry.body}</div>}
+            {entry.body && <div className="text caption"><RichText body={entry.body} /></div>}
           </>
         ) : entry.type === 'checklist' ? (
           <>
@@ -289,8 +312,25 @@ function Bubble({ entry, items, media: mediaRows, selected, editing, onHold, onT
               ))}
             </ol>
           </>
-        ) : (
-          <div className="text">{entry.body}</div>
+        ) : entry.body ? (
+          <div className="text"><RichText body={entry.body} /></div>
+        ) : null}
+        {!editing && chipDates.length > 0 && (
+          <div className="date-chips">
+            {chipDates.map((d) => (
+              <button
+                key={d.id}
+                className="date-chip"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  ui.push({ name: 'calendar', day: d.start_date });
+                }}
+              >
+                <Icon name={d.reminder ? 'bell' : 'calendar'} size={14} />
+                {describeDate(d, todayStr())}
+              </button>
+            ))}
+          </div>
         )}
         {!editing && (
           <div className="meta">
@@ -300,5 +340,59 @@ function Bubble({ entry, items, media: mediaRows, selected, editing, onHold, onT
         )}
       </div>
     </div>
+  );
+}
+
+const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** Bubble text with links as tappable chips; a link to something deleted is gray text. */
+export function RichText({ body }: { body: string }) {
+  const ui = useUi();
+  const known = useLiveQuery(async () => {
+    if (!hasLinks(body)) return null;
+    const segs = segments(body);
+    const f = segs.flatMap((x) => ('kind' in x && x.kind === 'f' ? [x.target] : []));
+    const n = segs.flatMap((x) => ('kind' in x && x.kind === 'n' ? [x.target] : []));
+    const folders = await db.folders.bulkGet(f);
+    const notes = await db.notes.bulkGet(n);
+    return {
+      folders: new Map(folders.filter(Boolean).map((x) => [x!.id, x!])),
+      notes: new Map(notes.filter(Boolean).map((x) => [x!.id, x!])),
+    };
+  }, [body]);
+  if (!hasLinks(body)) return <>{body}</>;
+  return (
+    <>
+      {segments(body).map((sg, i) => {
+        if ('text' in sg) return <span key={i}>{sg.text}</span>;
+        if (sg.kind === 'd') {
+          return (
+            <button key={i} className="link-chip date" onClick={(e) => { e.stopPropagation(); ui.push({ name: 'calendar', day: sg.target }); }}>
+              <Icon name="calendar" size={13} />{sg.label}
+            </button>
+          );
+        }
+        const target = sg.kind === 'f' ? known?.folders.get(sg.target) : known?.notes.get(sg.target);
+        const name = target ? ('name' in target ? target.name : target.title ?? sg.label) : sg.label;
+        if (known && !target) return <span key={i} className="link-chip gone" title="Deleted">{sg.kind === 'f' ? '#' : '*'}{sg.label}</span>;
+        return (
+          <button
+            key={i}
+            className={`link-chip ${sg.kind === 'f' ? 'folder' : 'note'}`}
+            style={target && 'color' in target ? ({ '--chip': target.color } as React.CSSProperties) : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (sg.kind === 'f') ui.push({ name: 'folder', id: sg.target, mode: 'chat' });
+              else ui.push({ name: 'note', id: sg.target });
+            }}
+          >
+            {sg.kind === 'f' ? '#' : '*'}{name}
+          </button>
+        );
+      })}
+    </>
   );
 }

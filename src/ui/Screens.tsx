@@ -15,6 +15,7 @@ import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, us
 import { formatBytes } from '../lib/media/plan';
 import { NavButton } from './nav';
 import { PinChips } from './Pins';
+import { BellButton, NotificationSettings } from './Notifications';
 import { type SheetAction, useUi } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -374,6 +375,7 @@ export function HomeScreen() {
         <button className="icon-btn" aria-label="Notifications" onClick={() => ui.actions('Notifications', [{ label: 'Nothing yet — reminders and invites arrive in stages 5 and 7.', disabled: true, run: () => {} }])}>
           <Icon name="bell" />
         </button>
+        <BellButton />
         <NavButton />
       </header>
       <PinChips folders={folders ?? []} onSearch={setQ} />
@@ -787,6 +789,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
       <StickyStrip folderId={note.folder_id} currentNoteId={note.id} />
       <Chat
         mode="note"
+        header={<Backlinks noteId={note.id} folders={folders} />}
         folderId={note.folder_id}
         noteId={note.id}
         versionId={shown?.id ?? null}
@@ -800,6 +803,37 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
           </div>
         }
       />
+    </div>
+  );
+}
+
+/** "Linked from": bubbles in other notes that link to this one. */
+function Backlinks({ noteId, folders }: { noteId: string; folders: Folder[] }) {
+  const ui = useUi();
+  const from = useLiveQuery(async () => {
+    const needle = `⟦n:${noteId}|`;
+    const entries = await db.entries.filter((e) => e.body.includes(needle)).toArray();
+    const versions = await db.note_versions.bulkGet([...new Set(entries.map((e) => e.version_id))]);
+    const notes = await db.notes.bulkGet([...new Set(versions.filter(Boolean).map((v) => v!.note_id))]);
+    return notes.filter((n): n is Note => !!n && n.id !== noteId);
+  }, [noteId]);
+  if (!from?.length) return null;
+  return (
+    <div className="backlinks">
+      <span className="muted">Linked from</span>
+      {from.map((n) => {
+        const f = folders.find((x) => x.id === n.folder_id);
+        return (
+          <button
+            key={n.id}
+            className="link-chip note"
+            style={{ '--chip': f?.color } as React.CSSProperties}
+            onClick={() => (n.is_central ? ui.push({ name: 'folder', id: n.folder_id, mode: 'chat' }) : ui.push({ name: 'note', id: n.id }))}
+          >
+            {n.is_central ? `#${f?.name ?? ''}` : `*${n.title}`}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -861,6 +895,7 @@ export function SettingsScreen() {
         </section>
 
         <StorageSection />
+        <NotificationSettings />
         <BackupSection />
 
         <section>

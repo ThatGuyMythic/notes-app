@@ -25,7 +25,9 @@ export async function collectCascade(d: LocalDb, t: string, id: string): Promise
     for (const m of await d.media.where('note_id').equals(id).toArray()) out.push({ t: 'media', row: m });
   } else if (t === 'note_versions') {
     for (const e of await d.entries.where('version_id').equals(id).toArray()) out.push(...(await collectCascade(d, 'entries', e.id)));
+    for (const x of await d.note_dates.where('version_id').equals(id).toArray()) if (!x.entry_id) out.push({ t: 'note_dates', row: x });
   } else if (t === 'entries') {
+    for (const x of await d.note_dates.where('entry_id').equals(id).toArray()) out.push({ t: 'note_dates', row: x });
     for (const i of await d.entry_items.where('entry_id').equals(id).toArray()) out.push({ t: 'entry_items', row: i });
     for (const m of await d.media.where('entry_id').equals(id).toArray()) out.push({ t: 'media', row: m });
   }

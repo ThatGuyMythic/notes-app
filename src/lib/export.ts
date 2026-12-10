@@ -4,7 +4,9 @@
 //   data.json                          every exported row, for a future import
 // Whiteboards are listed but not drawn yet (they arrive in a later stage).
 import { downloadZip } from 'client-zip';
-import type { Entry, EntryItem, Folder, Media, Note, NoteVersion } from '../shared/types';
+import type { Entry, EntryItem, Folder, Media, Note, NoteDate, NoteVersion } from '../shared/types';
+import { describeDate } from '../shared/dates';
+import { plainText } from '../shared/links';
 import type { LocalDb } from './db';
 
 export type ExportScope = { kind: 'note'; id: string } | { kind: 'folder'; id: string } | { kind: 'all' };
@@ -36,6 +38,7 @@ export function noteMarkdown(
   items: EntryItem[],
   media: Media[],
   type: Note['type'] = 'chat',
+  dates: NoteDate[] = [],
 ) {
   const out: string[] = [`# ${title}`, '', `*${path}*`, ''];
   if (type === 'whiteboard') {
@@ -51,7 +54,9 @@ export function noteMarkdown(
     if (es.length === 0) out.push('_Empty._', '');
     for (const e of es) {
       out.push(`**${stamp(e.created_at)}**${e.side === 'left' ? ' ·  left' : ''}${e.edited_at ? ' · edited' : ''}`, '');
-      if (e.body) out.push(e.body, '');
+      if (e.body) out.push(plainText(e.body), '');
+      for (const d of dates.filter((x) => x.entry_id === e.id)) out.push(`📅 ${describeDate(d)}`);
+      if (dates.some((x) => x.entry_id === e.id)) out.push('');
       const its = items.filter((i) => i.entry_id === e.id).sort((a, b) => a.position - b.position);
       its.forEach((i, n) => out.push(`${n + 1}. [${i.done ? 'x' : ' '}] ${i.text}`));
       if (its.length) out.push('');
@@ -109,6 +114,7 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
   const items = await d.entry_items.where('entry_id').anyOf(entryIds).toArray();
   const entrySet = new Set(entryIds);
   const media = (await d.media.toArray()).filter((m) => m.entry_id && entrySet.has(m.entry_id));
+  const dates = await d.note_dates.where('entry_id').anyOf(entryIds).toArray();
 
   const files: ExportFile[] = [];
   const used = new Set<string>();
@@ -127,13 +133,13 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
     const vIds = new Set(vs.map((v) => v.id));
     const es = entries.filter((e) => vIds.has(e.version_id));
     const eIds = new Set(es.map((e) => e.id));
-    const md = noteMarkdown(title, dir, vs, es, items.filter((i) => eIds.has(i.entry_id)), media.filter((m) => m.entry_id && eIds.has(m.entry_id)), n.type);
+    const md = noteMarkdown(title, dir, vs, es, items.filter((i) => eIds.has(i.entry_id)), media.filter((m) => m.entry_id && eIds.has(m.entry_id)), n.type, dates.filter((d) => d.entry_id && eIds.has(d.entry_id)));
     files.push({ name: unique(`${dir}/${n.is_central ? 'Chat' : safe(n.title ?? 'Untitled')}.md`), text: md });
   }
   for (const m of media) files.push({ name: mediaPath(m), media: m });
 
   const exportedFolders = folders.filter((f) => folderIds.has(f.id));
-  const data = { exported_at: new Date().toISOString(), scope, folders: exportedFolders, notes, note_versions: versions, entries, entry_items: items, media };
+  const data = { exported_at: new Date().toISOString(), scope, folders: exportedFolders, notes, note_versions: versions, entries, entry_items: items, media, note_dates: dates };
   files.push({ name: 'data.json', text: JSON.stringify(data, null, 1) });
   files.push({
     name: 'README.txt',

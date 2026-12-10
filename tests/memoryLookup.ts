@@ -9,9 +9,10 @@ export class MemDb implements Lookup {
   entries_: Entry[] = [];
   items_: EntryItem[] = [];
   media_: Record<string, unknown>[] = [];
+  dates_: Record<string, any>[] = [];
   private n = 0;
   readonly userId = 'user';
-  env: Env = { userId: this.userId, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, this.n)).toISOString(), newId: () => `id${++this.n}` };
+  env: Env = { userId: this.userId, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, this.n)).toISOString(), newId: () => `id${++this.n}`, today: () => '2026-12-09' };
 
   async folders() { return this.folders_; }
   async notes() { return this.notes_; }
@@ -22,7 +23,7 @@ export class MemDb implements Lookup {
 
   apply(ops: Op[]) {
     const table: Record<string, any[]> = {
-      folders: this.folders_, notes: this.notes_, note_versions: this.versions_, entries: this.entries_, entry_items: this.items_, media: this.media_,
+      folders: this.folders_, notes: this.notes_, note_versions: this.versions_, entries: this.entries_, entry_items: this.items_, media: this.media_, note_dates: this.dates_,
     };
     for (const op of ops) {
       const t = table[op.t];

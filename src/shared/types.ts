@@ -132,10 +132,29 @@ export interface Prefs {
   imageQuality?: 'standard' | 'high';
   /** Storage budget shown on the meter, in GB. */
   storageBudgetGb?: number;
+  /** Notification settings (see src/shared/reminders.ts for defaults). */
+  notify?: Record<string, any>;
+  /** IANA time zone of the person's device, for reminders. */
+  timezone?: string;
   /** Chips on the home screen, in order: pinned searches and pinned folders. */
   pins?: Pin[];
   /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
   stickyOrder?: Record<string, string[]>;
+}
+
+export interface NoteDate {
+  id: string;
+  version_id: string;
+  entry_id: string | null;
+  start_date: string; // YYYY-MM-DD
+  end_date: string | null;
+  start_time: string | null; // HH:MM
+  end_time: string | null;
+  repeats_yearly: boolean;
+  reminder: boolean;
+  reminder_offset: number | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Settings {
@@ -153,10 +172,11 @@ export type SyncedTable =
   | 'entries'
   | 'entry_items'
   | 'settings'
-  | 'media';
+  | 'media'
+  | 'note_dates';
 
 /** Tables the client may write through apply_batch. */
-export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media';
+export type WritableTable = 'folders' | 'notes' | 'note_versions' | 'entries' | 'entry_items' | 'settings' | 'profiles' | 'media' | 'note_dates';
 
 export type Op =
   | { t: WritableTable; op: 'insert'; row: Record<string, unknown> }

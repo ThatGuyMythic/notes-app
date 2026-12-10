@@ -341,3 +341,102 @@ describe('photos and videos (stage 2)', () => {
     expect((await send2('+more', [photo('p7')], ctx)).ok).toBe(false);
   });
 });
+
+describe('dates (stage 5)', () => {
+  const sendL = async (text: string, links: import('../src/shared/links').LinkDraft[], ctx: Ctx = home) => {
+    const plan = await planMessage(text, ctx, db, db.env, undefined, links);
+    if (plan.ok) db.apply(plan.ops);
+    return plan;
+  };
+  const datesOf = (entryId: string) => db.dates_.filter((d) => d.entry_id === entryId);
+
+  it('@ lines attach dates to the bubble (and its version)', async () => {
+    await send('*trip');
+    const ctx: Ctx = { mode: 'note', folderId: 'main', noteId: note('trip').id, side: 'right' };
+    const p = await send('flights booked\n@12/20-12/27\n@12/19 6pm remind', ctx);
+    expect(p.ok).toBe(true);
+    expect(p.reply).toContain('dated Dec 20–27; Dec 19, 6pm · reminder');
+    const [e] = bubbles(note('trip').id);
+    expect(e.body).toBe('flights booked');
+    expect(datesOf(e.id).map((d) => [d.start_date, d.end_date, d.start_time, d.reminder, d.version_id])).toEqual([
+      ['2026-12-20', '2026-12-27', null, false, e.version_id],
+      ['2026-12-19', null, '18:00', true, e.version_id],
+    ]);
+  });
+
+  it('a date line on its own makes a date bubble; words after the date are text', async () => {
+    await send('*trip');
+    const ctx: Ctx = { mode: 'note', folderId: 'main', noteId: note('trip').id, side: 'right' };
+    expect((await send('@12/25 yearly', ctx)).reply).toContain('Added the date (dated Dec 25 · yearly)');
+    await send('@fri 7pm dinner with Sam', ctx);
+    const es = bubbles(note('trip').id);
+    expect(es.map((e) => e.body)).toEqual(['', 'dinner with Sam']);
+    expect(datesOf(es[1].id)[0]).toMatchObject({ start_date: '2026-12-11', start_time: '19:00' });
+  });
+
+  it('from home: "name" then @ lines go to that note; a bare @ line goes to the home folder', async () => {
+    await send('*trip');
+    await send('trip\n@1/2');
+    expect(datesOf(bubbles(note('trip').id)[0].id)[0].start_date).toBe('2027-01-02');
+    const p = await send('@12/31 party');
+    expect(p.ok).toBe(true);
+    expect(bubbles(central('main').id).at(-1)!.body).toBe('party');
+  });
+
+  it('a bad date refuses the whole message', async () => {
+    const p = await send('*trip\n@2/30');
+    expect(p.ok).toBe(false);
+    expect(p.reply).toBe("2/30 isn't a real date. Nothing saved.");
+    expect(db.notes_.some((n) => n.title === 'trip')).toBe(false);
+    expect((await send('hello\n@banana')).reply).toContain("isn't a date I understand");
+  });
+
+  it('+ merges a date into the picked bubble', async () => {
+    await send('*trip');
+    const ctx: Ctx = { mode: 'note', folderId: 'main', noteId: note('trip').id, side: 'right' };
+    await send('dentist', ctx);
+    const p = await send('+@12/12 9am remind', ctx);
+    expect(p.ok).toBe(true);
+    const [e] = bubbles(note('trip').id);
+    expect(e.body).toBe('dentist');
+    expect(datesOf(e.id)).toHaveLength(1);
+  });
+
+  it('inline links: existing and new folders/notes, dates; same new name once', async () => {
+    await send('#work');
+    await send('work *plan');
+    const p = await sendL('see #work and *plan, also *ideas and *ideas on @Dec 25', [
+      { kind: 'folder', literal: '#work', id: folder('work').id, name: 'work' },
+      { kind: 'note', literal: '*plan', id: note('plan').id, title: 'plan', folderId: folder('work').id, folderName: 'work' },
+      { kind: 'note', literal: '*ideas', id: null, title: 'ideas', folderId: null, folderName: 'brainstorm' },
+      { kind: 'note', literal: '*ideas', id: null, title: 'ideas', folderId: null, folderName: 'brainstorm' },
+      { kind: 'date', literal: '@Dec 25', text: 'dec 25' },
+    ]);
+    expect(p.ok).toBe(true);
+    expect(p.reply).toContain('created folder "brainstorm", created note "ideas"');
+    const ideas = note('ideas');
+    expect(db.notes_.filter((n) => n.title === 'ideas')).toHaveLength(1);
+    const body = bubbles(central('main').id).at(-1)!.body;
+    expect(body).toBe(
+      `see ⟦f:${folder('work').id}|work⟧ and ⟦n:${note('plan').id}|plan⟧, also ⟦n:${ideas.id}|ideas⟧ and ⟦n:${ideas.id}|ideas⟧ on ⟦d:2026-12-25|Dec 25⟧`,
+    );
+    expect(db.dates_.at(-1)).toMatchObject({ start_date: '2026-12-25' });
+    // new things come before the bubble that links to them
+    const kinds = p.ops.map((o) => o.t);
+    expect(kinds.indexOf('folders')).toBeLessThan(kinds.indexOf('entries'));
+  });
+
+  it('a naming clash in a link refuses the whole message', async () => {
+    await send('*ideas');
+    const p = await sendL('make #ideas', [{ kind: 'folder', literal: '#ideas', id: null, name: 'ideas' }]);
+    expect(p.ok).toBe(false);
+    expect(p.reply).toContain('already a note title');
+    expect(db.folders_.some((f) => f.name === 'ideas')).toBe(false);
+  });
+
+  it('a link whose text was deleted from the message is ignored', async () => {
+    const p = await sendL('just text', [{ kind: 'folder', literal: '#gone', id: null, name: 'gone' }]);
+    expect(p.ok).toBe(true);
+    expect(db.folders_.some((f) => f.name === 'gone')).toBe(false);
+  });
+});

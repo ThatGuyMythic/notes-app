@@ -10,6 +10,7 @@ const users = new Map(); // email -> {id,password,meta}
 const refresh = new Map();
 export const ANON = sign({ role: 'anon', iss: 'local', exp: 2000000000 });
 console.log('ANON_KEY=' + ANON);
+console.log('SERVICE_KEY=' + sign({ role: 'service_role', iss: 'local', exp: 2000000000 }));
 function session(u) {
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const user = { id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, user_metadata: u.meta, app_metadata: { provider: 'email' }, created_at: new Date().toISOString() };
@@ -22,9 +23,9 @@ const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
   const url = new URL(req.url, 'http://x');
-  if (url.pathname.startsWith('/functions/v1/media')) {
+  if (url.pathname.startsWith('/functions/v1/media') || url.pathname.startsWith('/functions/v1/notify')) {
     const headers = { ...req.headers }; delete headers.host;
-    const up = http.request({ host: 'localhost', port: 8000, path: '/', method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...cors }); r.pipe(res); });
+    const up = http.request({ host: 'localhost', port: url.pathname.includes('notify') ? 8001 : 8000, path: '/', method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...cors }); r.pipe(res); });
     up.on('error', (e) => send(res, 502, { message: String(e) }));
     return req.pipe(up);
   }

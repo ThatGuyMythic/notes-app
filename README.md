@@ -1,9 +1,10 @@
 # Notes — chat-style personal notes app
 
-Stages 1–4 of 10: accounts, row-level security, nested folders, notes, central notes,
+Stages 1–5 of 10: accounts, row-level security, nested folders, notes, central notes,
 bubbles, checklists, the home chat and composer, hold menus, side flip,
 offline-first storage with a sync queue, offline search, basic theming (1);
-photos and videos (2); pins, undo, export and backups (3); note versions (4).
+photos and videos (2); pins, undo, export and backups (3); note versions (4);
+dates, calendar, inline links, reminders and web push (5).
 
 Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
 7 friends and shared folders (plus a weekly full-database backup to R2) · 8 quick capture,
@@ -138,6 +139,7 @@ npm run build                # production build in dist/
 - `tests/db/naming-parity.test.ts` – the app and the database agree on every naming rule.
 
 - `tests/undo.test.ts`, `tests/export.test.ts`, `tests/versions.test.ts` – stages 3 and 4.
+- `tests/dates.test.ts`, `tests/reminders.test.ts` – date lines, calendar maths, when reminders fire, quiet hours.
 
 Shared-folder permission tests arrive with stage 7.
 
@@ -179,3 +181,23 @@ unsent work. Deletions are logged in `sync_deletions` so other devices remove th
 - "Copy" copies bubbles, lists, photos and videos. Copied photos/videos are copied in storage by
   the `media` function (`copy` op) and count against the person who made the copy.
 - Central notes have no versions (they have no title to name them by).
+
+## Stage 5 notes and decisions
+
+- **Dates** are `@` lines (`@12/25`, `@dec 25 3pm`, `@12/20-12/27`, `@fri 7pm dinner`, `@12/25 yearly`,
+  `remind`, `remind 30m`). A date without a year is the coming one unless it was within the last 30 days.
+  Words after a date on the same line stay as text. A date belongs to the bubble it came with (and so to
+  that bubble's version); deleting the bubble or the version deletes it.
+- **Inline links**: `#`, `*` or `@` typed after a space opens a small box; confirmed links show as chips
+  above the composer (✓ exists, + will be created). They're stored in the bubble text as tokens with ids
+  (`⟦n:<id>|plan⟧`), not in a separate `links` table — backlinks and search read the tokens. An inline date
+  link also puts the note on the calendar.
+- **Reminders**: the `notify` Edge Function runs every minute (pg_cron + pg_net), adds due reminders to each
+  member's notification list and sends web push (VAPID, aes128gcm). Missed reminders are still sent for 6
+  hours. Quiet hours hold pushes until they end; per-type switches; default time for all-day dates and
+  default offset in Settings. The device's time zone is saved automatically.
+- **Secrets** for push (VAPID keys, cron secret) live in Supabase Vault, not in this repo or the app;
+  see `supabase/setup/notify.sql`. The app only has the public VAPID key (`src/services/push.ts`).
+- `src/shared/{dates,links,reminders}.ts` are copied into `supabase/functions/notify/_shared` by
+  `node tools/sync-shared.mjs`; a test fails if the copies drift.
+- iPhone: web push needs "Add to Home Screen" first; the app shows how.

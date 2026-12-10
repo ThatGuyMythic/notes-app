@@ -1,5 +1,10 @@
+import { CalendarScreen } from './Calendar';
 import { useEffect, useState } from 'react';
-import { onToast } from '../lib/app';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { currentUser, onToast, savePrefs } from '../lib/app';
+import { db } from '../lib/db';
+import { refreshPushSubscription } from '../services/push';
+import { NotificationsScreen, useOpenFromNotifications } from './Notifications';
 import { usePrefs } from './hooks';
 import { NavProvider, Sidebar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen, SoonScreen } from './Screens';
@@ -36,8 +41,27 @@ function useTheme() {
   }, [prefs.base, prefs.accent, dark]);
 }
 
+/** Keeps the device's time zone in settings (for reminders) and its push subscription fresh. */
+function useDeviceSetup() {
+  // only once this person's settings have arrived (so nothing is overwritten)
+  const stored = useLiveQuery(async () => {
+    const id = currentUser();
+    return id ? ((await db.settings.get(id)) ?? null) : null;
+  }, []);
+  useEffect(() => {
+    if (!stored) return;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && stored.prefs?.timezone !== tz) void savePrefs({ timezone: tz });
+  }, [stored]);
+  useEffect(() => {
+    void refreshPushSubscription();
+  }, []);
+}
+
 export function Shell() {
   useTheme();
+  useDeviceSetup();
+  useOpenFromNotifications();
   const ui = useUi();
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [update, setUpdate] = useState<(() => void) | null>(null);
@@ -69,6 +93,8 @@ export function Shell() {
       {r.name === 'note' && <NoteScreen key={r.id} id={r.id} version={r.version} />}
       {r.name === 'settings' && <SettingsScreen />}
       {r.name === 'soon' && <SoonScreen tab={r.tab} />}
+      {r.name === 'calendar' && <CalendarScreen key={r.day ?? 'cal'} day={r.day} />}
+      {r.name === 'notifications' && <NotificationsScreen />}
       </div>
 
       {update && (

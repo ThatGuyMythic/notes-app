@@ -115,6 +115,7 @@ export async function planUndo(d: LocalDb, rec: UndoRecord): Promise<UndoPlan> {
   for (const id of ids('entries')) await del('entries', id);
   for (const id of ids('entry_items')) await del('entry_items', id);
   for (const id of ids('media')) await del('media', id);
+  for (const id of ids('note_dates')) await del('note_dates', id);
   // put back edits, if the edited row still exists
   for (const op of rec.restore) {
     if (keepVersions.size && op.t === 'note_versions') continue;

@@ -10,6 +10,7 @@ import { commit, SyncEngine } from './sync';
 import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
+import type { LinkDraft } from '../shared/links';
 import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
 
@@ -85,7 +86,7 @@ export interface View {
   displayedNoteId: string | null;
 }
 
-export async function sendMessage(text: string, ctx: Ctx, view: View, files: File[] = []) {
+export async function sendMessage(text: string, ctx: Ctx, view: View, files: File[] = [], links: LinkDraft[] = []) {
   const e = env();
   const drafts: (MediaDraft & { file: File })[] = [];
   for (const file of files) {
@@ -93,7 +94,7 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
     if (!type) continue;
     drafts.push({ id: uuid(), type, mime: file.type || (type === 'image' ? 'image/jpeg' : 'video/mp4'), original_name: originalName(file.name, file.type), size_bytes: file.size, file });
   }
-  let plan = await planMessage(text, ctx, localLookup(db, e.userId), e, drafts.map(({ file: _f, ...d }) => d));
+  let plan = await planMessage(text, ctx, localLookup(db, e.userId), e, drafts.map(({ file: _f, ...d }) => d), links);
   if (!plan.ok && !plan.reply) return plan; // empty message
   if (plan.effect) plan = { ...plan, ...(await runEffect(plan.effect, view.thread)) };
   const msgId = uuid();
@@ -318,6 +319,10 @@ export async function deleteVersion(versionId: string) {
   await run(ops);
   media.markDirty();
   return null;
+}
+
+export async function deleteDate(id: string) {
+  return run([{ t: 'note_dates', op: 'delete', id }]);
 }
 
 export async function deleteNote(id: string) {

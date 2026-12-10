@@ -18,7 +18,7 @@ type Listener = () => void;
 
 const PAGE = 1000;
 const OVERLAP_MS = 2 * 60 * 1000;
-const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media'];
+const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates'];
 
 /** Writes ops locally and queues them for the server, in one local transaction. */
 /** Writes ops locally and queues them for the server. Returns the ops that would reverse them. */
@@ -213,7 +213,16 @@ export class SyncEngine {
     const d = this.d;
     return d.transaction('rw', [(d as any)[t], d.outbox], async () => {
       if ((await d.outbox.count()) > 0) return false;
-      await (d as any)[t].bulkPut(rows.map(normalizeTimes));
+      let out = rows.map(normalizeTimes);
+      // Postgres sends times as "15:00:00"; the app uses "15:00"
+      if (t === 'note_dates') {
+        out = out.map((r) => ({
+          ...r,
+          start_time: typeof r.start_time === 'string' ? r.start_time.slice(0, 5) : r.start_time,
+          end_time: typeof r.end_time === 'string' ? r.end_time.slice(0, 5) : r.end_time,
+        }));
+      }
+      await (d as any)[t].bulkPut(out);
       return true;
     });
   }

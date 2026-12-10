@@ -2,7 +2,7 @@
 // first; the sync layer copies changes to and from Supabase.
 import Dexie, { type Table } from 'dexie';
 import type { UndoRecord } from './undo';
-import type { Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
+import type { NoteDate, Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
   seq?: number;
@@ -70,6 +70,7 @@ export class LocalDb extends Dexie {
   blobs!: Table<StoredBlob, [string, string]>;
   media_jobs!: Table<MediaJob, string>;
   undo_log!: Table<UndoRecord, string>;
+  note_dates!: Table<NoteDate, string>;
   outbox!: Table<OutboxItem, number>;
   replies!: Table<Reply, number>;
   meta!: Table<Meta, string>;
@@ -95,13 +96,14 @@ export class LocalDb extends Dexie {
       media_jobs: 'media_id, nextAt',
     });
     this.version(3).stores({ undo_log: 'msgId, at' });
+    this.version(4).stores({ note_dates: 'id, version_id, entry_id, start_date' });
   }
 }
 
 export const db = new LocalDb();
 
 export const DATA_TABLES = [
-  'profiles', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'settings', 'media',
+  'profiles', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'settings', 'media', 'note_dates',
 ] as const;
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

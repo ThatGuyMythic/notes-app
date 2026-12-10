@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
   chevronDown: 'M6 9l6 6 6-6',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
+  share: 'M12 3v12M8 7l4-4 4 4M5 12v8h14v-8',
   layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
   menu: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6 6 18',

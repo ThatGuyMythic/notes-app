@@ -2,6 +2,7 @@
 // bubble text, checklist names and items, across all versions.
 // Never matches folder names.
 import { folderPath, versionPosition } from '../shared/resolver';
+import { plainText } from '../shared/links';
 import type { Folder, Note } from '../shared/types';
 import type { LocalDb } from './db';
 
@@ -99,10 +100,11 @@ export async function search(d: LocalDb, term: string, filters: SearchFilters = 
     for (const e of entries) {
       if (type === 'text' && e.type !== 'text') continue;
       if (type === 'checklists' && e.type !== 'checklist') continue;
-      const at = e.body.toLowerCase().indexOf(q);
+      const body = plainText(e.body, false);
+      const at = body.toLowerCase().indexOf(q);
       if (at < 0) continue;
       const v = versionById.get(e.version_id);
-      if (v) add(v.note_id, e.body, at, v.id, v.is_current, e.created_at);
+      if (v) add(v.note_id, body, at, v.id, v.is_current, e.created_at);
     }
     if (type === 'all' || type === 'checklists') {
       for (const i of items) {

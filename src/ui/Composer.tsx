@@ -1,6 +1,11 @@
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { db } from '../lib/db';
+import { describeDate, fmtTime, parseDateText, parseYmd, resolveDate, type DateValue } from '../shared/dates';
+import type { LinkDraft } from '../shared/links';
 import { folderPath } from '../shared/resolver';
-import type { Folder, Side } from '../shared/types';
+import type { Folder, Note, Side } from '../shared/types';
+import { localToday } from './Calendar';
 import { toast } from '../lib/app';
 import { formatBytes, mediaType } from '../lib/media/plan';
 import { Icon } from './Icon';
@@ -8,7 +13,13 @@ import { Icon } from './Icon';
 type Box =
   | { kind: 'folder'; name: string; parentId: string | null }
   | { kind: 'note'; name: string; folderId: string }
-  | { kind: 'list'; name: string; line: number; replaceLine: boolean };
+  | { kind: 'list'; name: string; line: number; replaceLine: boolean }
+  /** "#" typed inside a sentence: link to a folder (made if new) */
+  | { kind: 'flink'; name: string; at: number }
+  /** "*" typed inside a sentence: link to a note (made if new) */
+  | { kind: 'nlink'; name: string; folder: string; at: number }
+  /** "@": a date line (at the start of a line) or a date link (inside a sentence) */
+  | { kind: 'date'; text: string; at: number; line: boolean; yearly: boolean; remind: boolean };
 
 export interface ComposerProps {
   mode: 'home' | 'folder' | 'note';
@@ -24,7 +35,9 @@ export interface ComposerProps {
   merging?: boolean;
   mergeLabel?: string | null;
   onClearMerge?(): void;
-  onSend(text: string, files: File[]): Promise<void>;
+  onSend(text: string, files: File[], links: LinkDraft[]): Promise<void>;
+  /** Notes, for the note-link box suggestions. */
+  notes?: Note[];
   /** Largest single upload in MB. */
   uploadLimitMb: number;
 }
@@ -41,6 +54,8 @@ export function Composer(p: ComposerProps) {
   const [box, setBox] = useState<Box | null>(null);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<Picked[]>([]);
+  const [links, setLinks] = useState<LinkDraft[]>([]);
+  const allNotes = useLiveQuery(() => db.notes.toArray(), []) ?? [];
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -106,6 +121,26 @@ export function Composer(p: ComposerProps) {
       return;
     }
     setText(value);
+    // links whose text was deleted go away
+    setLinks((ls) => ls.filter((l) => value.includes(l.literal)));
+    // "#", "*" or "@" typed after a space (or at a line start, for "@") opens a link box
+    if (value.length === prev.length + 1) {
+      const caret = ta.current?.selectionStart ?? value.length;
+      const ch = value[caret - 1];
+      const before = caret >= 2 ? value[caret - 2] : '\n';
+      const lineStart = before === '\n';
+      const afterSpace = before === ' ' || before === '\t';
+      const onLine1 = !value.slice(0, caret - 1).includes('\n');
+      // at home, line 1 is a name or command ("work #ideas"), so no link boxes there
+      const commandLine = p.mode === 'home' && onLine1;
+      if (ch === '@' && (lineStart || afterSpace) && !(commandLine && !lineStart)) {
+        setBox({ kind: 'date', text: '', at: caret - 1, line: lineStart, yearly: false, remind: false });
+      } else if (ch === '#' && afterSpace && !commandLine) {
+        setBox({ kind: 'flink', name: '', at: caret - 1 });
+      } else if (ch === '*' && afterSpace && !commandLine) {
+        setBox({ kind: 'nlink', name: '', folder: folderName(p.folderId), at: caret - 1 });
+      }
+    }
     // a "-" typed at the start of a line: ask for the list name (first dash only)
     if (value.length === prev.length + 1) {
       const caret = ta.current?.selectionStart ?? value.length;
@@ -124,8 +159,58 @@ export function Composer(p: ComposerProps) {
     }
   }
 
+  /** Replaces the typed symbol at `at` with `insert` and puts the caret after it. */
+  function putAt(at: number, insert: string) {
+    const symbolThere = '#*@'.includes(text[at] ?? '');
+    const v = text.slice(0, at) + insert + text.slice(at + (symbolThere ? 1 : 0));
+    setText(v);
+    pendingCaret.current = at + insert.length;
+    return v;
+  }
+
   function confirmBox() {
     if (!box) return;
+    if (box.kind === 'date') {
+      const t = dateText(box);
+      const spec = parseDateText(t);
+      if ('error' in spec) return;
+      if (box.line) {
+        putAt(box.at, `@${t}`);
+      } else {
+        const v = resolveDate(spec, localToday());
+        if ('error' in v) return;
+        const shown = `@${shortDate(v)}`;
+        putAt(box.at, `${shown} `);
+        setLinks((ls) => [...ls, { kind: 'date', literal: shown, text: t }]);
+      }
+      setBox(null);
+      return;
+    }
+    if (box.kind === 'flink') {
+      const name = box.name.trim();
+      if (!name) return;
+      const f = p.folders.find((x) => sameName(x.name, name));
+      const literal = `#${f?.name ?? name}`;
+      putAt(box.at, `${literal} `);
+      setLinks((ls) => [...ls, { kind: 'folder', literal, id: f?.id ?? null, name: f?.name ?? name }]);
+      setBox(null);
+      return;
+    }
+    if (box.kind === 'nlink') {
+      const title = box.name.trim();
+      const fname = box.folder.trim();
+      if (!title || !fname) return;
+      const f = p.folders.find((x) => sameName(x.name, fname));
+      const n = f && allNotes.find((x) => x.folder_id === f.id && x.title !== null && sameName(x.title, title));
+      const literal = `*${n?.title ?? title}`;
+      putAt(box.at, `${literal} `);
+      setLinks((ls) => [
+        ...ls,
+        { kind: 'note', literal, id: n?.id ?? null, title: n?.title ?? title, folderId: f?.id ?? null, folderName: f?.name ?? fname },
+      ]);
+      setBox(null);
+      return;
+    }
     const name = box.name.trim();
     if (!name) return;
     if (box.kind === 'list') {
@@ -156,13 +241,15 @@ export function Composer(p: ComposerProps) {
   async function send() {
     const value = text;
     const files = picked.map((x) => x.file);
+    const sentLinks = links.filter((l) => value.includes(l.literal));
     if ((!value.trim() && files.length === 0) || busy) return;
     setBusy(true);
     setText('');
+    setLinks([]);
     picked.forEach((x) => URL.revokeObjectURL(x.url));
     setPicked([]);
     try {
-      await p.onSend(value, files);
+      await p.onSend(value, files, sentLinks);
     } finally {
       setBusy(false);
       ta.current?.focus();
@@ -190,8 +277,22 @@ export function Composer(p: ComposerProps) {
 
   return (
     <div className="composer-wrap">
-      {box && <div className="box-backdrop" onClick={() => setBox(null)} />}
-      {box && (
+      {box && box.kind !== 'date' && box.kind !== 'flink' && box.kind !== 'nlink' && <div className="box-backdrop" onClick={() => setBox(null)} />}
+      {box && (box.kind === 'date' || box.kind === 'flink' || box.kind === 'nlink') && (
+        <LinkBox
+          box={box}
+          folders={p.folders}
+          notes={allNotes}
+          folderOptions={folderOptions.map((x) => x.f)}
+          onChange={setBox}
+          onConfirm={confirmBox}
+          onCancel={() => {
+            setBox(null);
+            ta.current?.focus();
+          }}
+        />
+      )}
+      {box && box.kind !== 'date' && box.kind !== 'flink' && box.kind !== 'nlink' && (
         <div className="name-box" role="dialog">
           <div className="name-box-title">
             {box.kind === 'folder' ? 'New folder' : box.kind === 'note' ? 'New note' : 'List name'}
@@ -242,6 +343,18 @@ export function Composer(p: ComposerProps) {
         </div>
       )}
 
+      {links.length > 0 && (
+        <div className="link-drafts" aria-label="Links in this message">
+          {links.map((l, i) => (
+            <span key={i} className={`link-draft ${l.kind}`}>
+              {l.kind === 'date' ? <Icon name="calendar" size={13} /> : l.id ? <span className="ok" title="Exists">✓</span> : <span className="new" title="Will be created">+</span>}
+              {l.literal}
+              {l.kind === 'note' && <span className="muted"> in {l.folderName}</span>}
+              <button aria-label={`Unlink ${l.literal}`} onClick={() => setLinks((ls) => ls.filter((_, j) => j !== i))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="composer-tools">
         <button className="chip-btn" onClick={openFolderBox}><Icon name="folder" /> Folder</button>
         <button className="chip-btn" onClick={openNoteBox}><Icon name="note" /> Note</button>
@@ -320,5 +433,148 @@ export function Composer(p: ComposerProps) {
         </button>
       </div>
     </div>
+  );
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Dec 25", "Dec 25 3pm", "Dec 20–27" for a date link's text. */
+function shortDate(v: DateValue) {
+  const a = parseYmd(v.start_date);
+  let s = `${MON[a.m - 1]} ${a.d}`;
+  if (v.end_date) {
+    const b = parseYmd(v.end_date);
+    s += b.m === a.m ? `–${b.d}` : `–${MON[b.m - 1]} ${b.d}`;
+  }
+  if (v.start_time) s += ` ${fmtTime(v.start_time)}`;
+  return s;
+}
+
+type DateBox = Extract<Box, { kind: 'date' }>;
+const dateText = (b: DateBox) => [b.text.trim(), b.yearly ? 'yearly' : '', b.remind ? 'remind' : ''].filter(Boolean).join(' ');
+
+/** The small box for "#", "*" (inside a sentence) and "@". */
+function LinkBox({
+  box, folders, notes, folderOptions, onChange, onConfirm, onCancel,
+}: {
+  box: Extract<Box, { kind: 'date' | 'flink' | 'nlink' }>;
+  folders: Folder[];
+  notes: Note[];
+  folderOptions: Folder[];
+  onChange(b: Box): void;
+  onConfirm(): void;
+  onCancel(): void;
+}) {
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      onConfirm();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      onCancel();
+    }
+  };
+  let title = '';
+  let status: { ok: boolean; text: string } | null = null;
+  let body: React.ReactNode = null;
+  if (box.kind === 'date') {
+    title = box.line ? 'Add a date' : 'Link a date';
+    const t = dateText(box);
+    const spec = box.text.trim() ? parseDateText(t) : null;
+    const v = spec && !('error' in spec) ? resolveDate(spec, localToday()) : spec;
+    status = !box.text.trim() ? null : v && 'error' in v ? { ok: false, text: v.error } : v ? { ok: true, text: describeDate(v as DateValue, localToday()) } : null;
+    const pickDay = (iso: string) => {
+      if (!iso) return;
+      const { y, m, d } = parseYmd(iso);
+      const time = /\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\b\d{1,2}:\d{2}\b/i.exec(box.text)?.[0];
+      onChange({ ...box, text: `${m}/${d}/${y}${time ? ` ${time}` : ''}` });
+    };
+    const pickTime = (hhmm: string) => {
+      if (!hhmm) return;
+      const withoutTime = box.text.replace(/\s*\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\s*\b\d{1,2}:\d{2}\b/gi, '').trim();
+      onChange({ ...box, text: `${withoutTime || 'today'} ${fmtTime(hhmm)}` });
+    };
+    body = (
+      <>
+        <input
+          className="field"
+          autoFocus
+          placeholder="e.g. dec 25 3pm, 12/20-12/27, fri"
+          value={box.text}
+          enterKeyHint="done"
+          onChange={(e) => onChange({ ...box, text: e.target.value })}
+          onKeyDown={keys}
+        />
+        <div className="date-pickers">
+          <label>Day <input type="date" onChange={(e) => pickDay(e.target.value)} /></label>
+          <label>Time <input type="time" onChange={(e) => pickTime(e.target.value)} /></label>
+        </div>
+        {box.line && (
+          <div className="date-flags">
+            <label><input type="checkbox" checked={box.yearly} onChange={(e) => onChange({ ...box, yearly: e.target.checked })} /> Every year</label>
+            <label><input type="checkbox" checked={box.remind} onChange={(e) => onChange({ ...box, remind: e.target.checked })} /> Remind me</label>
+          </div>
+        )}
+      </>
+    );
+  } else if (box.kind === 'flink') {
+    title = 'Link a folder';
+    const f = box.name.trim() && folders.find((x) => sameName(x.name, box.name));
+    status = box.name.trim() ? (f ? { ok: true, text: `✓ ${f.name} exists` } : { ok: true, text: `+ “${box.name.trim()}” will be created when you send` }) : null;
+    const sugg = folders.filter((x) => box.name.trim() && x.name.toLowerCase().includes(box.name.trim().toLowerCase()) && !sameName(x.name, box.name)).slice(0, 5);
+    body = (
+      <>
+        <input className="field" autoFocus placeholder="Folder name" value={box.name} enterKeyHint="done" onChange={(e) => onChange({ ...box, name: e.target.value })} onKeyDown={keys} />
+        {sugg.length > 0 && (
+          <div className="sugg">{sugg.map((x) => <button key={x.id} onClick={() => onChange({ ...box, name: x.name })}>{x.name}</button>)}</div>
+        )}
+      </>
+    );
+  } else {
+    title = 'Link a note';
+    const f = box.folder.trim() ? folders.find((x) => sameName(x.name, box.folder)) : undefined;
+    const n = f && box.name.trim() ? notes.find((x) => x.folder_id === f.id && x.title !== null && sameName(x.title, box.name)) : undefined;
+    status = box.name.trim() && box.folder.trim()
+      ? n
+        ? { ok: true, text: `✓ ${n.title} exists` }
+        : { ok: true, text: `+ “${box.name.trim()}” will be created${f ? '' : ` in a new folder “${box.folder.trim()}”`} when you send` }
+      : null;
+    const inFolder = f ? notes.filter((x) => x.folder_id === f.id && x.title !== null) : notes.filter((x) => x.title !== null);
+    const sugg = inFolder.filter((x) => box.name.trim() && x.title!.toLowerCase().includes(box.name.trim().toLowerCase()) && !sameName(x.title!, box.name)).slice(0, 5);
+    body = (
+      <>
+        <label className="box-where">
+          Folder
+          <input className="field" list="link-folders" value={box.folder} onChange={(e) => onChange({ ...box, folder: e.target.value })} onKeyDown={keys} />
+          <datalist id="link-folders">{folderOptions.map((x) => <option key={x.id} value={x.name} />)}</datalist>
+        </label>
+        <input className="field" autoFocus placeholder="Note title" value={box.name} enterKeyHint="done" onChange={(e) => onChange({ ...box, name: e.target.value })} onKeyDown={keys} />
+        {sugg.length > 0 && (
+          <div className="sugg">
+            {sugg.map((x) => (
+              <button key={x.id} onClick={() => onChange({ ...box, name: x.title!, folder: folders.find((ff) => ff.id === x.folder_id)?.name ?? box.folder })}>
+                {x.title}
+              </button>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
+  const can = box.kind === 'date' ? !!status?.ok : box.kind === 'flink' ? !!box.name.trim() : !!box.name.trim() && !!box.folder.trim();
+  return (
+    <>
+      <div className="box-backdrop" onClick={onCancel} />
+      <div className="name-box" role="dialog" aria-label={title}>
+        <div className="name-box-title">{title}</div>
+        {body}
+        {status && <div className={`box-status${status.ok ? '' : ' bad'}`}>{status.text}</div>}
+        <div className="row-buttons">
+          <button className="btn" onClick={onCancel}>Cancel</button>
+          <button className="btn primary" onClick={onConfirm} disabled={!can}>OK</button>
+        </div>
+      </div>
+    </>
   );
 }

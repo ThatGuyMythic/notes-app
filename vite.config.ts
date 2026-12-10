@@ -28,6 +28,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // web push (reminders) lives in public/push-sw.js
+        importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         globIgnores: ['**/libheif*'],

@@ -10,6 +10,8 @@ export type Route =
   | { name: 'folder'; id: string; mode?: 'notes' | 'chat' }
   | { name: 'note'; id: string; version?: string }
   | { name: 'settings' }
+  | { name: 'calendar'; day?: string }
+  | { name: 'notifications' }
   | { name: 'soon'; tab: 'calendar' | 'whiteboards' | 'links' | 'friends' };
 
 export interface SheetAction {

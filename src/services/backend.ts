@@ -40,6 +40,23 @@ export interface Backend {
   myStorage(): Promise<{ originals: number; display: number; files: number }>;
   /** Database size in bytes. */
   serverStatus(): Promise<{ dbBytes: number }>;
+  /** This device's push subscription. */
+  savePushSubscription(sub: { endpoint: string; p256dh: string; auth: string; userAgent: string }): Promise<void>;
+  removePushSubscription(endpoint: string): Promise<void>;
+  /** The in-app notification list, newest first. */
+  notifications(limit: number): Promise<AppNotification[]>;
+  unreadCount(): Promise<number>;
+  markRead(ids: string[] | 'all'): Promise<void>;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: 'reminder' | 'invite' | 'friend' | 'system';
+  title: string;
+  body: string;
+  route: Record<string, string> | null;
+  created_at: string;
+  read_at: string | null;
 }
 
 // Trim: a value pasted into a hosting dashboard can carry a stray line break or
@@ -140,6 +157,41 @@ class SupabaseBackend implements Backend {
     if (error) throw classify(error);
     const r = (Array.isArray(data) ? data[0] : data) ?? {};
     return { originals: Number(r.originals ?? 0), display: Number(r.display ?? 0), files: Number(r.files ?? 0) };
+  }
+
+  async savePushSubscription(sub: { endpoint: string; p256dh: string; auth: string; userAgent: string }) {
+    const { error } = await this.client.rpc('save_push_subscription', {
+      p_endpoint: sub.endpoint, p_p256dh: sub.p256dh, p_auth: sub.auth, p_user_agent: sub.userAgent,
+    });
+    if (error) throw classify(error);
+  }
+
+  async removePushSubscription(endpoint: string) {
+    const { error } = await this.client.from('push_subscriptions').delete().eq('endpoint', endpoint);
+    if (error) throw classify(error);
+  }
+
+  async notifications(limit: number) {
+    const { data, error } = await this.client
+      .from('notifications')
+      .select('id, kind, title, body, route, created_at, read_at')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw classify(error);
+    return (data ?? []) as AppNotification[];
+  }
+
+  async unreadCount() {
+    const { count, error } = await this.client.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
+    if (error) throw classify(error);
+    return count ?? 0;
+  }
+
+  async markRead(ids: string[] | 'all') {
+    let q = this.client.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null);
+    if (ids !== 'all') q = q.in('id', ids);
+    const { error } = await q;
+    if (error) throw classify(error);
   }
 
   async serverStatus() {

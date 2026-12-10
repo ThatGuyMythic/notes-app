@@ -2,6 +2,8 @@
 // Works against a small Lookup interface so the same code can run in the
 // browser (local database) and in the texting-number service (server).
 import { folderNameProblem, noteTitleProblem } from './naming';
+import { applyTokens, type LinkDraft, plainText, token } from './links';
+import { type DateValue, describeDate, parseDateText, resolveDate } from './dates';
 import { parseMessage, type Content, type Parsed } from './parser';
 import type { Entry, EntryItem, Folder, MediaDraft, Note, NoteVersion, Op, Side } from './types';
 
@@ -21,7 +23,113 @@ export interface Env {
   userId: string;
   now(): string;
   newId(): string;
+  /** Today's date on the device, YYYY-MM-DD (for dates without a year). */
+  today?(): string;
 }
+
+/** A problem found while building the change; the whole message is refused. */
+class PlanError extends Error {}
+
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+interface Extras {
+  /** Folders and notes the links create, before the bubble. */
+  pre: Op[];
+  text: string | null;
+  dates: DateValue[];
+  /** "created folder "x"" etc., for the reply */
+  made: string[];
+}
+
+/** Turns picked links into tokens (creating new folders/notes) and works out the dates. */
+async function prepExtras(env: Env, lookup: Lookup, content: Content): Promise<Extras> {
+  const today = env.today?.() ?? localToday();
+  const dates: DateValue[] = [];
+  for (const spec of content.dates ?? []) {
+    const v = resolveDate(spec, today);
+    if ('error' in v) throw new PlanError(v.error);
+    dates.push(v);
+  }
+  const out: Extras = { pre: [], text: content.text, dates, made: [] };
+  const links = (content.links ?? []).filter((l) => content.text?.includes(l.literal));
+  if (!links.length) return out;
+  const folders = [...(await lookup.folders())];
+  const notes = [...(await lookup.notes())];
+  const newFolders = new Map<string, string>(); // lower name -> id
+  const newNotes = new Map<string, string>(); // folderId|lower title -> id
+  const folderFor = (name: string): string => {
+    const have = folders.find((f) => eq(f.name, name));
+    if (have) return have.id;
+    const key = name.toLowerCase();
+    if (newFolders.has(key)) return newFolders.get(key)!;
+    const problem = folderNameProblem(name, folders, notes);
+    if (problem) throw new PlanError(`${problem}.`);
+    const made = newFolderOps(env, name, null);
+    out.pre.push(...made.ops);
+    newFolders.set(key, made.folderId);
+    folders.push({ id: made.folderId, name, parent_folder_id: null } as Folder);
+    notes.push({ id: made.centralId, folder_id: made.folderId, title: null, is_central: true } as Note);
+    out.made.push(`created folder "${name}"`);
+    return made.folderId;
+  };
+  const reps: { literal: string; token: string }[] = [];
+  for (const l of links) {
+    if (l.kind === 'folder') {
+      if (l.id && !folders.some((f) => f.id === l.id)) throw new PlanError(`The folder "${l.name}" was deleted.`);
+      reps.push({ literal: l.literal, token: token('f', l.id ?? folderFor(l.name), l.name) });
+    } else if (l.kind === 'note') {
+      let id = l.id;
+      if (id && !notes.some((n) => n.id === id)) throw new PlanError(`The note "${l.title}" was deleted.`);
+      if (!id) {
+        const folderId = l.folderId && folders.some((f) => f.id === l.folderId) ? l.folderId : folderFor(l.folderName);
+        const key = `${folderId}|${l.title.toLowerCase()}`;
+        const existing = notes.find((n) => n.folder_id === folderId && n.title !== null && eq(n.title, l.title));
+        if (existing) id = existing.id;
+        else if (newNotes.has(key)) id = newNotes.get(key)!;
+        else {
+          const problem = noteTitleProblem(l.title, folderId, folders, notes);
+          if (problem) throw new PlanError(`${problem}.`);
+          const made = newNoteOps(env, folderId, l.title);
+          out.pre.push(...made.ops);
+          newNotes.set(key, made.noteId);
+          notes.push({ id: made.noteId, folder_id: folderId, title: l.title, is_central: false } as Note);
+          out.made.push(`created note "${l.title}"`);
+          id = made.noteId;
+        }
+      }
+      reps.push({ literal: l.literal, token: token('n', id, l.title) });
+    } else {
+      const spec = parseDateText(l.text);
+      if ('error' in spec) throw new PlanError(spec.error);
+      const v = resolveDate(spec, today);
+      if ('error' in v) throw new PlanError(v.error);
+      dates.push(v);
+      reps.push({ literal: l.literal, token: token('d', v.start_date, (l.shown ?? l.literal).replace(/^@/, '')) });
+    }
+  }
+  out.text = applyTokens(content.text ?? '', reps);
+  return out;
+}
+
+function dateOps(env: Env, versionId: string, entryId: string, dates: DateValue[]): Op[] {
+  const now = env.now();
+  return dates.map((v) => ({
+    t: 'note_dates' as const,
+    op: 'insert' as const,
+    row: { id: env.newId(), version_id: versionId, entry_id: entryId, ...v, created_at: now, updated_at: now },
+  }));
+}
+
+function extrasNote(x: Extras) {
+  const parts = [...x.made];
+  if (x.dates.length) parts.push(`dated ${x.dates.map((d) => describeDate(d, env0Today())).join('; ')}`);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+let todayForReplies = '';
+const env0Today = () => todayForReplies || localToday();
 
 export interface Ctx {
   /** home = home chat / texting number; folder = a folder's chat (central note); note = an open note */
@@ -56,7 +164,7 @@ export const FOLDER_COLORS = ['#7aa7d9', '#8cc7a1', '#e3a76f', '#c792ea', '#e57c
 
 const eq = (a: string | null | undefined, b: string) => (a ?? '').toLowerCase() === b.toLowerCase();
 const fail = (reply: string): Plan => ({ ok: false, ops: [], reply });
-const hasContent = (c: Content) => c.text !== null || c.list !== null || (c.media?.length ?? 0) > 0;
+const hasContent = (c: Content) => c.text !== null || c.list !== null || (c.media?.length ?? 0) > 0 || (c.dates?.length ?? 0) > 0;
 
 export function folderPath(folderId: string, folders: Folder[]): string[] {
   const byId = new Map(folders.map((f) => [f.id, f]));
@@ -144,6 +252,22 @@ async function contentOps(
   content: Content,
   side: Side,
 ): Promise<{ ops: Op[]; what: string }> {
+  const x = await prepExtras(env, lookup, content);
+  const r = await contentOpsInner(env, lookup, versionId, existing, { ...content, text: x.text }, side);
+  return {
+    ops: [...x.pre, ...r.ops, ...dateOps(env, versionId, r.entryId, x.dates)],
+    what: r.what + extrasNote(x),
+  };
+}
+
+async function contentOpsInner(
+  env: Env,
+  lookup: Lookup,
+  versionId: string,
+  existing: Entry[],
+  content: Content,
+  side: Side,
+): Promise<{ ops: Op[]; what: string; entryId: string }> {
   const now = env.now();
   if (content.media?.length) {
     const entryId = env.newId();
@@ -165,7 +289,7 @@ async function contentOps(
         },
       })),
     ];
-    return { ops, what: `Added ${describeMedia(content.media)}${content.text ? ' with your caption' : ''}` };
+    return { ops, entryId, what: `Added ${describeMedia(content.media)}${content.text ? ' with your caption' : ''}` };
   }
   if (content.list) {
     const list = existing.find((e) => e.type === 'checklist' && eq(e.body, content.list!.name));
@@ -177,7 +301,7 @@ async function contentOps(
         row: { id: env.newId(), entry_id: list.id, text, done: false, position: ++pos, created_at: now, updated_at: now },
       }));
       const n = content.list.items.length;
-      return { ops, what: `Added ${n} item${n === 1 ? '' : 's'} to list "${list.body}"` };
+      return { ops, entryId: list.id, what: `Added ${n} item${n === 1 ? '' : 's'} to list "${list.body}"` };
     }
     const entryId = env.newId();
     const ops: Op[] = [
@@ -194,18 +318,19 @@ async function contentOps(
       })),
     ];
     const n = content.list.items.length;
-    return { ops, what: `Started list "${content.list.name}" (${n} item${n === 1 ? '' : 's'})` };
+    return { ops, entryId, what: `Started list "${content.list.name}" (${n} item${n === 1 ? '' : 's'})` };
   }
+  const entryId = env.newId();
   const ops: Op[] = [
     {
       t: 'entries', op: 'insert',
       row: {
-        id: env.newId(), version_id: versionId, author_id: env.userId, side, type: 'text',
+        id: entryId, version_id: versionId, author_id: env.userId, side, type: 'text',
         body: content.text ?? '', created_at: now, edited_at: null, updated_at: now,
       },
     },
   ];
-  return { ops, what: 'Added your message' };
+  return { ops, entryId, what: content.text ? 'Added your message' : 'Added the date' };
 }
 
 export function describeMedia(media: { type: 'image' | 'video' }[]) {
@@ -271,10 +396,52 @@ async function addToNote(env: Env, lookup: Lookup, note: Note, content: Content,
 }
 
 
-export async function planMessage(text: string, ctx: Ctx, lookup: Lookup, env: Env, media?: MediaDraft[]): Promise<Plan> {
-  let parsed = parseMessage(text, ctx.mode === 'home' ? 'home' : 'inline');
+export async function planMessage(
+  text: string,
+  ctx: Ctx,
+  lookup: Lookup,
+  env: Env,
+  media?: MediaDraft[],
+  links?: LinkDraft[],
+): Promise<Plan> {
+  // picked links are hidden from the parser so "#work" in a sentence isn't read as a command
+  let masked = text;
+  const hidden: LinkDraft[] = [];
+  for (const [i, l] of (links ?? []).entries()) {
+    const at = masked.indexOf(l.literal);
+    if (at === -1) continue;
+    const mark = `\uE000${i}\uE001`;
+    masked = masked.slice(0, at) + mark + masked.slice(at + l.literal.length);
+    hidden.push({ ...l, literal: mark, shown: l.literal } as LinkDraft);
+  }
+  let parsed = parseMessage(masked, ctx.mode === 'home' ? 'home' : 'inline');
   if (media?.length) parsed = attachMedia(parsed, media);
-  return planParsed(parsed, ctx, lookup, env);
+  if (hidden.length) parsed = attachLinks(parsed, hidden);
+  todayForReplies = env.today?.() ?? localToday();
+  try {
+    return await planParsed(parsed, ctx, lookup, env);
+  } catch (e) {
+    if (e instanceof PlanError) return fail(`${e.message} Nothing saved.`);
+    throw e;
+  }
+}
+
+/** Puts the composer's links on every content the message could become. */
+function attachLinks(parsed: Parsed, links: LinkDraft[]): Parsed {
+  const add = (c: Content): Content => ({ ...c, links });
+  switch (parsed.kind) {
+    case 'content':
+      return { ...parsed, content: add(parsed.content), ifFolder: parsed.ifFolder && { ...parsed.ifFolder, content: add(parsed.ifFolder.content) } };
+    case 'target':
+      return { ...parsed, content: add(parsed.content), whole: 'error' in parsed.whole ? parsed.whole : add(parsed.whole) };
+    case 'createFolder':
+    case 'createNote':
+    case 'newVersion':
+    case 'merge':
+      return { ...parsed, content: add(parsed.content) };
+    default:
+      return parsed;
+  }
 }
 
 export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: Env): Promise<Plan> {
@@ -480,15 +647,22 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
         [...entries].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1);
       if (!target) return fail('There is no bubble to merge into yet. Nothing saved.');
       const now = env.now();
-      const c = parsed.content;
+      const x = await prepExtras(env, lookup, parsed.content);
+      const c = { ...parsed.content, text: x.text };
+      const extra = [...x.pre];
+      const dated = dateOps(env, version.id, target.id, x.dates);
       if (target.type === 'text') {
         if (c.list) return fail("A checklist can't be merged into a text bubble. Nothing saved.");
+        const body = c.text ? (target.body ? `${target.body}\n${c.text}` : c.text) : target.body;
         return {
           ok: true,
-          ops: [{ t: 'entries', op: 'update', row: { id: target.id, body: `${target.body}\n${c.text}`, edited_at: now } }],
-          reply: `Merged into the bubble "${snippet(target.body)}".`,
+          ops: [...extra, ...(c.text ? [{ t: 'entries', op: 'update', row: { id: target.id, body, edited_at: now } } as Op] : []), ...dated],
+          reply: `Merged into the bubble "${snippet(plainText(target.body) || 'date')}"${extrasNote(x)}.`,
           landedNoteId: note.id,
         };
+      }
+      if (!c.text && !c.list && dated.length) {
+        return { ok: true, ops: [...extra, ...dated], reply: `Added ${extrasNote(x).slice(2, -1)} to list "${target.body}".`, landedNoteId: note.id };
       }
       const newItems = (c.list ? c.list.items : (c.text ?? '').split('\n'))
         .map((s) => s.replace(/^\s*-\s?/, '').trim())
@@ -500,10 +674,14 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
       let pos = items.reduce((m, i) => Math.max(m, i.position), -1);
       return {
         ok: true,
-        ops: newItems.map((t): Op => ({
-          t: 'entry_items', op: 'insert',
-          row: { id: env.newId(), entry_id: target.id, text: t, done: false, position: ++pos, created_at: now, updated_at: now },
-        })),
+        ops: [
+          ...extra,
+          ...newItems.map((t): Op => ({
+            t: 'entry_items', op: 'insert',
+            row: { id: env.newId(), entry_id: target.id, text: t, done: false, position: ++pos, created_at: now, updated_at: now },
+          })),
+          ...dated,
+        ],
         reply: `Merged ${newItems.length} item${newItems.length === 1 ? '' : 's'} into list "${target.body}".`,
         landedNoteId: note.id,
       };

@@ -387,3 +387,48 @@ describe('versions (stage 4)', () => {
     expect(await rows(db, `select count(*)::int as n from public.entries where id = $1`, [id(31)])).toEqual([{ n: 0 }]);
   });
 });
+
+describe('dates (stage 5)', () => {
+  it('only people who can see the note can see or add its dates; a date must sit on a bubble of the same version', async () => {
+    await seedA();
+    const ts = new Date().toISOString();
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'entries', op: 'insert', row: { id: id(40), version_id: id(5), author_id: A, side: 'right', type: 'text', body: '', created_at: ts } },
+        { t: 'note_dates', op: 'insert', row: { id: id(41), version_id: id(5), entry_id: id(40), start_date: '2026-12-25', start_time: '15:00', reminder: true } },
+      ]),
+    );
+    expect(await as(db, A, (tx) => rows(tx, `select start_date::text, start_time::text from public.note_dates`))).toEqual([{ start_date: '2026-12-25', start_time: '15:00:00' }]);
+    expect(await as(db, B, (tx) => rows(tx, `select id from public.note_dates`))).toEqual([]);
+    await expect(
+      as(db, B, (tx) => applyBatch(tx, [{ t: 'note_dates', op: 'insert', row: { id: id(42), version_id: id(5), start_date: '2026-12-25' } }])),
+    ).rejects.toThrow();
+    await expect(as(db, B, (tx) => applyBatch(tx, [{ t: 'note_dates', op: 'delete', id: id(41) }]))).resolves.not.toThrow();
+    expect(await rows(db, `select count(*)::int as n from public.note_dates`)).toEqual([{ n: 1 }]);
+    // ranges must end after they start
+    await expect(
+      as(db, A, (tx) => applyBatch(tx, [{ t: 'note_dates', op: 'insert', row: { id: id(43), version_id: id(5), start_date: '2026-12-25', end_date: '2026-12-20' } }])),
+    ).rejects.toThrow();
+    // deleting the bubble deletes its date
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'entries', op: 'delete', id: id(40) }]));
+    expect(await rows(db, `select count(*)::int as n from public.note_dates`)).toEqual([{ n: 0 }]);
+  });
+});
+
+describe('notifications (stage 5)', () => {
+  it('people see and mark only their own notifications and devices; nobody signed in can add notifications', async () => {
+    await seedA();
+    await db.query(`insert into public.notifications (user_id, kind, title, ref_key) values ($1, 'reminder', 'mine', 'k1'), ($2, 'reminder', 'theirs', 'k2')`, [A, B]);
+    expect(await as(db, A, (tx) => rows(tx, `select title from public.notifications`))).toEqual([{ title: 'mine' }]);
+    await as(db, A, (tx) => tx.query(`update public.notifications set read_at = now()`));
+    expect(await rows(db, `select title from public.notifications where read_at is not null`)).toEqual([{ title: 'mine' }]);
+    await expect(as(db, A, (tx) => tx.query(`update public.notifications set title = 'x'`))).rejects.toThrow();
+    await expect(as(db, A, (tx) => tx.query(`insert into public.notifications (user_id, kind, title, ref_key) values ($1, 'system', 'fake', 'k3')`, [A]))).rejects.toThrow();
+    await as(db, A, (tx) => tx.query(`select public.save_push_subscription('https://push.example/1', 'p', 'a', 'ua')`));
+    expect(await as(db, B, (tx) => rows(tx, `select endpoint from public.push_subscriptions`))).toEqual([]);
+    // the same device signing in as B moves to B
+    await as(db, B, (tx) => tx.query(`select public.save_push_subscription('https://push.example/1', 'p2', 'a2', 'ua')`));
+    expect(await rows(db, `select user_id from public.push_subscriptions`)).toEqual([{ user_id: B }]);
+    await expect(as(db, A, (tx) => tx.query(`select * from public.reminder_candidates()`))).rejects.toThrow();
+  });
+});

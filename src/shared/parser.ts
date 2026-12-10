@@ -1,6 +1,7 @@
 // The one message parser. Used by the in-app chat (offline, in the browser)
 // and, in the last stage, by the texting-number service, so both behave the same.
 // It is pure: it only reads the text. Looking names up is the resolver's job.
+import { type DateSpec, parseDateLine } from './dates';
 
 export type ParseMode =
   /** Home chat / texting number: line 1 is always a name or command. */
@@ -15,6 +16,10 @@ export interface Content {
   list: { name: string; items: string[] } | null;
   /** Photos/videos sent with the message (added by the app, not parsed). */
   media?: import('./types').MediaDraft[];
+  /** "@..." lines: dates attached to the bubble (and so to its note version). */
+  dates?: DateSpec[];
+  /** Inline links picked in the composer (added by the app, not parsed). */
+  links?: import('./links').LinkDraft[];
 }
 
 export type CommandKind = 'createFolder' | 'createNote' | 'newVersion';
@@ -54,9 +59,30 @@ export function unwrap(name: string): string {
 }
 
 const DASH = /^\s*-\s?(.*)$/;
+const AT = /^\s*@(.*)$/;
 
 /** Parses the content lines of a message (everything after line 1, or all of it inline). */
-export function parseContent(lines: string[]): Content | { error: string } {
+export function parseContent(all: string[]): Content | { error: string } {
+  // "@..." lines are dates; any words after the date stay as text
+  const dates: DateSpec[] = [];
+  const lines: string[] = [];
+  for (const l of all) {
+    const at = AT.exec(l);
+    if (!at) {
+      lines.push(l);
+      continue;
+    }
+    const r = parseDateLine(at[1]);
+    if ('error' in r) return r;
+    dates.push(r.spec);
+    if (r.rest) lines.push(r.rest);
+  }
+  const c = parseLines(lines);
+  if ('error' in c || dates.length === 0) return c;
+  return { ...c, dates };
+}
+
+function parseLines(lines: string[]): Content | { error: string } {
   // drop blank lines at both ends
   let a = 0;
   let b = lines.length;
@@ -141,9 +167,22 @@ export function parseMessage(raw: string, mode: ParseMode): Parsed {
     if (mode === 'home') return { kind: 'error', message: 'Open a note first, then use + to merge into a bubble.' };
     // merged text is taken as typed: "- item" lines need no list name here,
     // the target bubble decides (a list gets items, a text bubble gets lines)
-    const text = [line1.slice(1).replace(/^\s/, ''), ...rest].join('\n').replace(/^\s*\n|\s+$/g, '');
-    if (!text.trim()) return { kind: 'error', message: 'Type something after + to merge.' };
-    return { kind: 'merge', content: { text, list: null } };
+    const dates: DateSpec[] = [];
+    const kept: string[] = [];
+    for (const l of [line1.slice(1).replace(/^\s/, ''), ...rest]) {
+      const at = AT.exec(l);
+      if (!at) {
+        kept.push(l);
+        continue;
+      }
+      const r = parseDateLine(at[1]);
+      if ('error' in r) return { kind: 'error', message: r.error };
+      dates.push(r.spec);
+      if (r.rest) kept.push(r.rest);
+    }
+    const text = kept.join('\n').replace(/^\s*\n|\s+$/g, '');
+    if (!text.trim() && !dates.length) return { kind: 'error', message: 'Type something after + to merge.' };
+    return { kind: 'merge', content: { text: text.trim() ? text : null, list: null, ...(dates.length ? { dates } : {}) } };
   }
 
   const cmd = splitCommand(line1);
