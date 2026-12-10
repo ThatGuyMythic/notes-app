@@ -149,7 +149,7 @@ function AuthScreen() {
       await backend.signIn(email.trim(), password);
     } catch (err) {
       const m = (err as Error).message;
-      setMsg(/not confirmed/i.test(m) ? 'Not confirmed yet. Open the email from Supabase and tap its link (any browser works), then come back.' : m);
+      setMsg(/(not|n’t) confirmed/i.test(m) ? 'Not confirmed yet. Open the email from Supabase and tap its link (any browser works), then come back.' : m);
     } finally {
       setBusy(false);
     }

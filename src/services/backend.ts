@@ -126,7 +126,14 @@ class SupabaseBackend implements Backend {
 
   async signIn(email: string, password: string) {
     const { error } = await this.client.auth.signInWithPassword({ email, password });
-    if (error) throw new BackendError(error.message, 'rejected');
+    if (error) {
+      const msg = /invalid login credentials/i.test(error.message)
+        ? 'That email and password don’t match. Check for a typo or a saved password your phone filled in, or tap “Forgot password?” to set a new one.'
+        : /email not confirmed/i.test(error.message)
+          ? 'This account isn’t confirmed yet. Tap the link in the email from Supabase, then sign in.'
+          : error.message;
+      throw new BackendError(msg, 'rejected');
+    }
   }
 
   async signUp(email: string, password: string, username: string, displayName: string) {
