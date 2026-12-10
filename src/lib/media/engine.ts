@@ -77,13 +77,33 @@ export class MediaEngine {
     }
     this.running = true;
     try {
-      do {
-        this.again = false;
-        await this.runOnce();
-      } while (this.again);
+      const loop = async () => {
+        do {
+          this.again = false;
+          await this.runOnce();
+        } while (this.again);
+      };
+      // the installed app and a browser tab share one queue: only one works on it
+      const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+      if (locks?.request) {
+        await locks.request('notes-media', { ifAvailable: true }, async (lock) => {
+          if (lock) await loop();
+          else this.kick(15_000); // the other window is busy; look again later
+        });
+      } else {
+        await loop();
+      }
     } finally {
       this.running = false;
     }
+  }
+
+  /** Try everything waiting right now (from the Settings queue view). */
+  async retryNow() {
+    const jobs = await this.d.media_jobs.toArray();
+    await this.d.media_jobs.bulkPut(jobs.map((j) => ({ ...j, nextAt: 0 })));
+    this.set({ lastError: null });
+    this.kick(0);
   }
 
   private async runOnce() {

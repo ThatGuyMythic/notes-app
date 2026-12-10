@@ -698,7 +698,7 @@ function StorageSection() {
         {level === 'over' && ' · over your budget — the next GB costs about $0.015 a month'}
       </p>
       {(waiting ?? 0) > 0 && <p className="setting-row muted">{formatBytes(waiting ?? 0)} waiting to upload</p>}
-      {status.failed > 0 && <p className="setting-row muted">{status.failed} item{status.failed === 1 ? '' : 's'} will retry{status.lastError ? `: ${status.lastError}` : ''}</p>}
+      <UploadQueue />
 
       <label className="setting-label" htmlFor="budget">Storage budget (warns at 80%)</label>
       <select id="budget" className="field" value={prefs.storageBudgetGb} onChange={(e) => set({ storageBudgetGb: Number(e.target.value) })}>
@@ -730,6 +730,42 @@ function StorageSection() {
         </button>
       </div>
     </section>
+  );
+}
+
+/** What each photo/video in the background queue is doing (and why it's stuck). */
+function UploadQueue() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const rows = useLiveQuery(async () => {
+    const jobs = await db.media_jobs.toArray();
+    const media = await db.media.bulkGet(jobs.map((j) => j.media_id));
+    return jobs.map((j, i) => ({ j, m: media[i] }));
+  }, []);
+  if (!rows?.length) return null;
+  const stageLabel = { process: 'Preparing', upload: 'Uploading', regenerate: 'Regenerating' } as const;
+  return (
+    <div className="queue">
+      <div className="queue-head">
+        <span>Upload queue ({rows.length})</span>
+        <button className="btn small" onClick={() => media.retryNow()}>Retry now</button>
+      </div>
+      {rows.map(({ j, m }) => {
+        const wait = Math.max(0, Math.round((j.nextAt - Date.now()) / 1000));
+        return (
+          <div key={j.media_id} className="queue-row">
+            <div>
+              <b>{m?.type === 'video' ? 'Video' : 'Photo'}</b> {m ? formatBytes(m.size_bytes) : ''} · {stageLabel[j.stage]}
+              {j.attempts > 0 && ` · try ${j.attempts + 1}${wait ? ` in ${wait}s` : ''}`}
+            </div>
+            {j.error && <div className="queue-error">{j.error}</div>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

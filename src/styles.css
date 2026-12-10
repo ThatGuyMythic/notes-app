@@ -343,3 +343,8 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .meter-total.near { color: #c98a1a; }
 .meter-total.over { color: var(--danger); }
 .no-preview { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 12px; text-align: center; padding: 8px; }
+.queue { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 13px; }
+.queue-head { display: flex; align-items: center; justify-content: space-between; color: var(--muted); margin-bottom: 4px; }
+.btn.small { padding: 5px 10px; font-size: 13px; }
+.queue-row { padding: 5px 0; border-top: 1px solid var(--line); }
+.queue-error { color: var(--danger); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
