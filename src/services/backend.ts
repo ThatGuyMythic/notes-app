@@ -40,8 +40,10 @@ export interface Backend {
   myStorage(): Promise<{ originals: number; display: number; files: number }>;
 }
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+// Trim: a value pasted into a hosting dashboard can carry a stray line break or
+// spaces, which the Supabase client ignores but a hand-built URL does not.
+const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || undefined;
+const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || undefined;
 
 function classify(error: { message?: string; code?: string } | null): BackendError {
   const code = error?.code ?? '';
