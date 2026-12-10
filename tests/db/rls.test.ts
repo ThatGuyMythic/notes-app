@@ -342,3 +342,20 @@ describe('media cleanup list', () => {
     expect(await as(db, A, (tx) => rows(tx, 'select * from public.my_media_garbage(10)'))).toHaveLength(0);
   });
 });
+
+describe('backups and keep-alive', () => {
+  it('anyone can bump the keep-alive; nobody but the owner can write app_status', async () => {
+    await as(db, null, (tx) => tx.query('select public.keep_alive()'));
+    expect(await rows(db, `select key from public.app_status`)).toEqual([{ key: 'keep_alive' }]);
+    await expect(as(db, null, (tx) => tx.query(`select * from public.app_status`))).rejects.toThrow();
+    await expect(as(db, A, (tx) => tx.query(`insert into public.app_status (key) values ('last_backup')`))).rejects.toThrow();
+    await expect(as(db, A, (tx) => tx.query(`update public.app_status set value = '{"x":1}'`))).rejects.toThrow();
+    expect(await as(db, A, (tx) => rows(tx, `select key from public.app_status`))).toHaveLength(1);
+  });
+
+  it('signed-in users can see the database size; signed-out cannot', async () => {
+    const [r] = await as(db, A, (tx) => rows<{ db_size: string }>(tx, 'select public.db_size()'));
+    expect(Number(r.db_size)).toBeGreaterThan(0);
+    await expect(as(db, null, (tx) => tx.query('select public.db_size()'))).rejects.toThrow();
+  });
+});

@@ -21,11 +21,13 @@ const OVERLAP_MS = 2 * 60 * 1000;
 const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'folder_members', 'notes', 'note_versions', 'entries', 'entry_items', 'media'];
 
 /** Writes ops locally and queues them for the server, in one local transaction. */
-export async function commit(d: LocalDb, ops: Op[], msgId: string, replyId?: number) {
+/** Writes ops locally and queues them for the server. Returns the ops that would reverse them. */
+export async function commit(d: LocalDb, ops: Op[], msgId: string, replyId?: number): Promise<Op[]> {
   const tables = [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox];
-  await d.transaction('rw', tables, async () => {
+  return d.transaction('rw', tables, async () => {
     const inverse = await applyOps(d, ops);
     await d.outbox.add({ msgId, ops, inverse, replyId, createdAt: new Date().toISOString(), attempts: 0 });
+    return inverse;
   });
 }
 

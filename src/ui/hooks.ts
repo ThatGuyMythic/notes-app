@@ -6,7 +6,7 @@ import type { Folder, Prefs } from '../shared/types';
 
 export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
-  uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {},
+  uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {}, pins: [],
 };
 
 export function usePrefs(): Required<Prefs> {

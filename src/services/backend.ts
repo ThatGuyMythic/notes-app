@@ -38,6 +38,8 @@ export interface Backend {
   readonly functionsUrl: string;
   readonly publicKey: string;
   myStorage(): Promise<{ originals: number; display: number; files: number }>;
+  /** Database size in bytes and when the weekly server backup last ran. */
+  serverStatus(): Promise<{ dbBytes: number; lastBackup: string | null; backupError: string | null }>;
 }
 
 // Trim: a value pasted into a hosting dashboard can carry a stray line break or
@@ -138,6 +140,20 @@ class SupabaseBackend implements Backend {
     if (error) throw classify(error);
     const r = (Array.isArray(data) ? data[0] : data) ?? {};
     return { originals: Number(r.originals ?? 0), display: Number(r.display ?? 0), files: Number(r.files ?? 0) };
+  }
+
+  async serverStatus() {
+    const [size, status] = await Promise.all([
+      this.client.rpc('db_size'),
+      this.client.from('app_status').select('key, value, updated_at').eq('key', 'last_backup').maybeSingle(),
+    ]);
+    if (size.error) throw classify(size.error);
+    const v = (status.data?.value ?? {}) as { ok?: boolean; error?: string };
+    return {
+      dbBytes: Number(size.data ?? 0),
+      lastBackup: status.data && v.ok !== false ? (status.data.updated_at as string) : null,
+      backupError: v.ok === false ? v.error ?? 'failed' : null,
+    };
   }
 
   async pullDeletions(afterId: number, limit: number) {

@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  currentUser, deleteEntry, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
+  currentUser, deleteEntry, undoMessage, undoOffer, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
@@ -31,6 +31,36 @@ export function Chat(p: ChatProps) {
   const [side, setSide] = useState<Side>('right');
   const [mergeId, setMergeId] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const undo = useSyncExternalStore(undoOffer.subscribe, undoOffer.get);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setInterval(() => {
+      if (Date.now() > undo.until) undoOffer.set(null);
+      else tick((n) => n + 1);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [undo]);
+  async function runUndo() {
+    if (!undo) return;
+    const id = undo.msgId;
+    undoOffer.set(null);
+    await undoMessage(id, p.thread);
+  }
+  // desktop: Ctrl/Cmd+Z with nothing typed undoes the last send
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undo) {
+        const el = document.activeElement as HTMLTextAreaElement | null;
+        if (el && 'value' in el && el.value) return;
+        e.preventDefault();
+        void runUndo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undo]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -158,6 +188,14 @@ export function Chat(p: ChatProps) {
           ),
         )}
       </div>
+      {undo && (
+        <div className="undo-bar" role="status">
+          <span>Sent</span>
+          <button className="undo-btn" onClick={runUndo}>Undo</button>
+          <span className="undo-time">{Math.max(0, Math.ceil((undo.until - Date.now()) / 1000))}s</span>
+          <span key={undo.msgId} className="undo-track" style={{ animationDuration: '60000ms', animationDelay: `${-(60_000 - Math.max(0, undo.until - Date.now()))}ms` }} />
+        </div>
+      )}
       <Composer
         mode={p.mode}
         label={p.label}

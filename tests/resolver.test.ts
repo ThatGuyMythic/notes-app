@@ -217,8 +217,16 @@ describe('content inside notes', () => {
   });
 });
 
+describe('pin, unpin and undo are handled by the app', () => {
+  it('returns effects, no row changes', async () => {
+    expect(await send('pin taxes 2026')).toMatchObject({ ok: true, ops: [], effect: { pin: 'taxes 2026' } });
+    expect(await send('unpin taxes')).toMatchObject({ ok: true, effect: { unpin: 'taxes' } });
+    expect(await send('undo')).toMatchObject({ ok: true, effect: { undo: true } });
+  });
+});
+
 describe('later-stage commands reply clearly and save nothing', () => {
-  it.each([['undo', 3], ['pin taxes', 3], ['~plan', 4]])('%s', async (msg, stage) => {
+  it.each([['~plan', 4]])('%s', async (msg, stage) => {
     const p = await send(msg as string);
     expect(p).toMatchObject({ ok: false, ops: [] });
     expect(p.reply).toContain(`stage ${stage}`);

@@ -1,6 +1,7 @@
 // Local database (IndexedDB via Dexie). The app always reads and writes here
 // first; the sync layer copies changes to and from Supabase.
 import Dexie, { type Table } from 'dexie';
+import type { UndoRecord } from './undo';
 import type { Entry, EntryItem, Folder, FolderMember, Media, Note, NoteVersion, Op, Profile, Settings } from '../shared/types';
 
 export interface OutboxItem {
@@ -66,6 +67,7 @@ export class LocalDb extends Dexie {
   media!: Table<Media, string>;
   blobs!: Table<StoredBlob, [string, string]>;
   media_jobs!: Table<MediaJob, string>;
+  undo_log!: Table<UndoRecord, string>;
   outbox!: Table<OutboxItem, number>;
   replies!: Table<Reply, number>;
   meta!: Table<Meta, string>;
@@ -90,6 +92,7 @@ export class LocalDb extends Dexie {
       blobs: '[media_id+name], media_id',
       media_jobs: 'media_id, nextAt',
     });
+    this.version(3).stores({ undo_log: 'msgId, at' });
   }
 }
 

@@ -120,6 +120,8 @@ export interface MediaDraft {
   size_bytes: number;
 }
 
+export type Pin = { kind: 'search'; term: string } | { kind: 'folder'; id: string };
+
 export interface Prefs {
   theme?: 'system' | 'light' | 'dark';
   accent?: string;
@@ -130,6 +132,8 @@ export interface Prefs {
   imageQuality?: 'standard' | 'high';
   /** Storage budget shown on the meter, in GB. */
   storageBudgetGb?: number;
+  /** Chips on the home screen, in order: pinned searches and pinned folders. */
+  pins?: Pin[];
   /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
   stickyOrder?: Record<string, string[]>;
 }

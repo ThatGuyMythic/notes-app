@@ -1,0 +1,94 @@
+# Weekly encrypted database backup + daily keep-alive for the notes app.
+# Lives in your private "notes-backups" repo. Needs three repository secrets:
+#   SUPABASE_DB_URL      Session pooler connection string (Supabase → Connect → Session pooler)
+#   BACKUP_PASSPHRASE    a long passphrase; keep a copy somewhere safe, it is the only way to open a backup
+#   SUPABASE_URL / SUPABASE_ANON_KEY   (variables, not secrets) the same public values the app uses
+name: backup
+
+on:
+  schedule:
+    - cron: '17 9 * * *'   # every day 09:17 UTC: keep-alive; on Sundays also the backup
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: 'Run the database backup now'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: backup
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the database through the API
+        env:
+          URL: ${{ vars.SUPABASE_URL }}
+          KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${URL%/}/rest/v1/rpc/keep_alive" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{}')
+          echo "keep_alive → $code"
+          test "$code" -lt 300
+
+  backup:
+    if: github.event_name == 'schedule' || inputs.backup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only on Sundays (scheduled runs)
+        id: day
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] && [ "$(date -u +%u)" != 7 ]; then echo "run=no" >> "$GITHUB_OUTPUT"; else echo "run=yes" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.day.outputs.run == 'yes'
+
+      - name: Install the Postgres 17 tools
+        if: steps.day.outputs.run == 'yes'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+
+      - name: Dump, encrypt, commit
+        if: steps.day.outputs.run == 'yes'
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$DB" && test -n "$PASS"
+          stamp=$(date -u +%Y-%m-%d)
+          work=$(mktemp -d)
+          # your tables, functions and rules, with all rows
+          pg_dump "$DB" --no-owner --no-privileges --schema=public --schema=private -f "$work/app.sql"
+          # every Supabase project already has the public schema
+          sed -i 's/^CREATE SCHEMA public;$/CREATE SCHEMA IF NOT EXISTS public;/' "$work/app.sql"
+          # sign-in accounts (rows only; Supabase creates these tables itself)
+          pg_dump "$DB" --no-owner --no-privileges --data-only --table=auth.users --table=auth.identities -f "$work/auth.sql"
+          tar -C "$work" -czf "$work/backup.tar.gz" app.sql auth.sql
+          mkdir -p backups
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 \
+            -o "backups/$stamp.tar.gz.gpg" "$work/backup.tar.gz"
+          rm -rf "$work"
+          # keep the newest 12 weekly backups
+          ls -1 backups/*.gpg | sort | head -n -12 | xargs -r git rm -q
+          git config user.name 'notes backup'
+          git config user.email 'backup@users.noreply.github.com'
+          git add backups
+          git commit -qm "Backup $stamp" && git push -q
+          psql "$DB" -qc "insert into public.app_status (key, value, updated_at) values ('last_backup', '{\"ok\":true}', now())
+                         on conflict (key) do update set value = excluded.value, updated_at = now()"
+
+      - name: Record a failed backup
+        if: failure() && steps.day.outputs.run == 'yes'
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          psql "$DB" -qc "insert into public.app_status (key, value, updated_at) values ('last_backup', '{\"ok\":false,\"error\":\"see GitHub Actions\"}', now())
+                         on conflict (key) do update set value = excluded.value, updated_at = now()" || true

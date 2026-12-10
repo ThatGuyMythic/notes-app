@@ -3,12 +3,14 @@
 import { backend } from '../services/backend';
 import { folderNameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
 import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
-import type { Entry, MediaDraft, Op, Prefs, Side } from '../shared/types';
+import type { Entry, MediaDraft, Op, Pin, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
 import { localLookup } from './lookup';
 import { commit, SyncEngine } from './sync';
 import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
+import { type ExportScope, planExport, writeExport } from './export';
+import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
 
 export const sync = new SyncEngine(db, backend);
 export const media = new MediaEngine(db, sync);
@@ -90,8 +92,9 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
     if (!type) continue;
     drafts.push({ id: uuid(), type, mime: file.type || (type === 'image' ? 'image/jpeg' : 'video/mp4'), original_name: originalName(file.name, file.type), size_bytes: file.size, file });
   }
-  const plan = await planMessage(text, ctx, localLookup(db, e.userId), e, drafts.map(({ file: _f, ...d }) => d));
+  let plan = await planMessage(text, ctx, localLookup(db, e.userId), e, drafts.map(({ file: _f, ...d }) => d));
   if (!plan.ok && !plan.reply) return plan; // empty message
+  if (plan.effect) plan = { ...plan, ...(await runEffect(plan.effect, view.thread)) };
   const msgId = uuid();
   const landedHere = plan.landedNoteId !== undefined && plan.landedNoteId === view.displayedNoteId;
   // A message that simply landed in the chat you're looking at needs no reply:
@@ -109,12 +112,117 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
           open: landedHere ? undefined : plan.open,
           created_at: new Date(Date.now() + 1).toISOString(),
         });
+  let undoable = false;
   if (plan.ops.length) {
-    await commit(db, plan.ops, msgId, replyId);
+    const inverse = await commit(db, plan.ops, msgId, replyId);
     sync.kick();
     if (plan.ok) for (const d of drafts) await media.addOriginal(d, d.file);
+    const rec = plan.ok ? undoRecordFor(msgId, plan.ops, inverse, view.thread, replyId) : null;
+    if (rec) {
+      await db.undo_log.put(rec);
+      undoable = true;
+      // old records are useless after a minute
+      await db.undo_log.where('at').below(Date.now() - 10 * UNDO_WINDOW_MS).delete();
+    }
   }
-  return plan;
+  undoOffer.set(undoable ? { msgId, until: Date.now() + UNDO_WINDOW_MS } : null);
+  return { ...plan, msgId: undoable ? msgId : undefined };
+}
+
+/** The Undo button's state: the last send, for 60 seconds, whichever chat it opened. */
+type Offer = { msgId: string; until: number } | null;
+let offer: Offer = null;
+const offerSubs = new Set<() => void>();
+export const undoOffer = {
+  get: (): Offer => offer,
+  set(o: Offer) {
+    offer = o;
+    offerSubs.forEach((f) => f());
+  },
+  subscribe(f: () => void) {
+    offerSubs.add(f);
+    return () => {
+      offerSubs.delete(f);
+    };
+  },
+};
+
+/** pin / unpin / undo sent as messages. */
+async function runEffect(effect: NonNullable<Awaited<ReturnType<typeof planMessage>>['effect']>, thread: string) {
+  if ('undo' in effect) {
+    const r = await undoMessage(undefined, thread);
+    return { ok: r.ok, reply: r.reply };
+  }
+  if ('pin' in effect) {
+    const err = await pinSearch(effect.pin);
+    return err ? { ok: false, reply: `${err} Nothing saved.` } : {};
+  }
+  const pins = await currentPins();
+  const term = effect.unpin.toLowerCase();
+  if (!pins.some((p) => p.kind === 'search' && p.term.toLowerCase() === term)) {
+    return { ok: false, reply: `There is no pinned search "${effect.unpin}".` };
+  }
+  await savePrefs({ pins: pins.filter((p) => !(p.kind === 'search' && p.term.toLowerCase() === term)) });
+  return {};
+}
+
+/**
+ * Undo a message (the latest one when msgId is not given) within 60 seconds.
+ * Its original reply is replaced by the result.
+ */
+export async function undoMessage(msgId?: string, thread?: string): Promise<{ ok: boolean; reply: string }> {
+  const rec = msgId ? await db.undo_log.get(msgId) : await latestUndoable(db);
+  if (!rec || rec.used || Date.now() - rec.at > UNDO_WINDOW_MS + 5000) {
+    const reply = 'Nothing to undo. Only the last minute can be undone.';
+    if (msgId) toast(reply);
+    return { ok: false, reply };
+  }
+  const { ops, kept } = await planUndo(db, rec);
+  await db.undo_log.update(rec.msgId, { used: true });
+  if (offer?.msgId === rec.msgId) undoOffer.set(null);
+  if (ops.length) {
+    await commit(db, ops, uuid());
+    sync.kick();
+    media.markDirty();
+  }
+  const reply = undoReply(kept);
+  if (rec.replyId) await db.replies.delete(rec.replyId);
+  // a button undo reports in the chat it came from; an "undo" message gets its own reply
+  if (msgId) {
+    await db.replies.add({ thread: thread ?? rec.thread, msgId: uuid(), text: reply, status: 'ok', created_at: new Date().toISOString() });
+  }
+  return { ok: true, reply };
+}
+
+async function currentPins() {
+  const s = await db.settings.get(env().userId);
+  return s?.prefs?.pins ?? [];
+}
+
+export async function pinSearch(term: string): Promise<string | null> {
+  term = term.trim();
+  if (!term) return 'Type something to pin.';
+  const pins = await currentPins();
+  if (pins.some((p) => p.kind === 'search' && p.term.toLowerCase() === term.toLowerCase())) return `"${term}" is already pinned.`;
+  return savePrefs({ pins: [...pins, { kind: 'search', term }] });
+}
+
+export async function unpin(pin: Pin) {
+  const pins = await currentPins();
+  const same = (p: Pin) => (p.kind === 'search' && pin.kind === 'search' ? p.term.toLowerCase() === pin.term.toLowerCase() : p.kind === 'folder' && pin.kind === 'folder' && p.id === pin.id);
+  if (pin.kind === 'folder') await run([{ t: 'folders', op: 'update', row: { id: pin.id, pinned: false } }]);
+  return savePrefs({ pins: pins.filter((p) => !same(p)) });
+}
+
+export async function pinFolder(id: string) {
+  const pins = await currentPins();
+  await run([{ t: 'folders', op: 'update', row: { id, pinned: true } }]);
+  if (pins.some((p) => p.kind === 'folder' && p.id === id)) return null;
+  return savePrefs({ pins: [...pins, { kind: 'folder', id }] });
+}
+
+export async function reorderPins(pins: Pin[]) {
+  return savePrefs({ pins });
 }
 
 // ---------------------------------------------------------------------------
@@ -279,4 +387,26 @@ export async function createNote(folderId: string, title: string) {
   const made = newNoteOps(env(), folderId, title);
   await run(made.ops);
   return { error: null, id: made.noteId };
+}
+
+/** Export a note, a folder or everything as a zip (shows progress as toasts). */
+export async function exportZip(scope: ExportScope) {
+  const plan = await planExport(db, scope);
+  if (plan.mediaCount) toast(`Preparing export… 0 of ${plan.mediaCount} photos and videos`);
+  let last = 0;
+  const r = await writeExport(plan, (m) => media.originalBlob(m), (p) => {
+    if (Date.now() - last > 800) {
+      last = Date.now();
+      toast(`Preparing export… ${p.done} of ${p.total} photos and videos`);
+    }
+  });
+  if (!r.saved) return;
+  if (scope.kind === 'all') {
+    try {
+      localStorage.setItem('lastBackupAt', new Date().toISOString());
+    } catch {
+      /* private mode */
+    }
+  }
+  toast(r.failed.length ? `Exported, but ${r.failed.length} file(s) couldn't be downloaded (listed in MISSING.txt).` : 'Export saved.');
 }

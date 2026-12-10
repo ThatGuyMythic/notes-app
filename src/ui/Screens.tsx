@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  media, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast,
+  exportZip, media, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
@@ -14,6 +14,7 @@ import { Icon } from './Icon';
 import { timeLabel, useFolderActivity, useHold, useMediaStatus, useMyFolders, useNoteActivity, usePrefs, useSyncStatus } from './hooks';
 import { formatBytes } from '../lib/media/plan';
 import { NavButton } from './nav';
+import { PinChips } from './Pins';
 import { useUi } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -57,6 +58,12 @@ function useFolderMenu() {
         },
       },
       {
+        label: f.pinned ? 'Unpin from home' : 'Pin to home',
+        run: async () => {
+          done(f.pinned ? await unpin({ kind: 'folder', id: f.id }) : await pinFolder(f.id));
+        },
+      },
+      {
         label: 'Color',
         run: async () => {
           const c = await ui.pickColor(f.color);
@@ -70,6 +77,7 @@ function useFolderMenu() {
           if (a !== null) done(await setFolderLook(f.id, { avatar: [...a.trim()].slice(0, 2).join('') || null }));
         },
       },
+      { label: 'Export (zip)', run: () => exportZip({ kind: 'folder', id: f.id }).catch((e) => toast(`Export failed: ${(e as Error).message}`)) },
       {
         label: 'Delete', danger: true, disabled: f.is_main,
         run: async () => {
@@ -108,6 +116,7 @@ function useNoteMenu() {
           if (to) done(await moveNote(n.id, to));
         },
       },
+      { label: 'Export (zip)', run: () => exportZip({ kind: 'note', id: n.id }).catch((e) => toast(`Export failed: ${(e as Error).message}`)) },
       {
         label: 'Delete', danger: true,
         run: async () => {
@@ -345,6 +354,19 @@ export function HomeScreen() {
         <div className="search-bar">
           <Icon name="search" size={18} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notes" enterKeyHint="search" />
+          {q.trim() && (
+            <button
+              className="icon-btn small"
+              aria-label="Pin this search"
+              title="Pin this search"
+              onClick={async () => {
+                const err = await pinSearch(q);
+                toast(err ?? `Pinned “${q.trim()}”`);
+              }}
+            >
+              <Icon name="pin" size={16} />
+            </button>
+          )}
           {q && <button className="icon-btn small" aria-label="Clear search" onClick={() => setQ('')}><Icon name="close" size={16} /></button>}
         </div>
         <SyncDot />
@@ -353,6 +375,7 @@ export function HomeScreen() {
         </button>
         <NavButton />
       </header>
+      <PinChips folders={folders ?? []} onSearch={setQ} />
       {q.trim() ? (
         <SearchPanel term={q} folders={folders ?? []} />
       ) : !folders || !main ? (
@@ -739,6 +762,7 @@ export function SettingsScreen() {
         </section>
 
         <StorageSection />
+        <BackupSection />
 
         <section>
           <h4>Sync and storage</h4>
@@ -775,6 +799,77 @@ export function SettingsScreen() {
         <p className="muted small center">Stage 1 build</p>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Backups: "Back up now" (everything, originals included) and the weekly server backup
+
+function BackupSection() {
+  const [busy, setBusy] = useState(false);
+  const [, bump] = useState(0);
+  const [server, setServer] = useState<{ dbBytes: number; lastBackup: string | null; backupError: string | null } | null>(null);
+  useEffect(() => {
+    backend.serverStatus().then(setServer, () => setServer(null));
+  }, []);
+  const DB_LIMIT = 500 * 1024 ** 2;
+  const dbPct = server ? server.dbBytes / DB_LIMIT : 0;
+  const serverDays = server?.lastBackup ? (Date.now() - new Date(server.lastBackup).getTime()) / 86_400_000 : Infinity;
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem('lastBackupAt');
+  } catch {
+    /* private mode */
+  }
+  const days = last ? (Date.now() - new Date(last).getTime()) / 86_400_000 : Infinity;
+  return (
+    <section>
+      <h4>Backups</h4>
+      <p className="setting-row">
+        Back up now saves every folder, note and photo/video (full quality) to a zip on this device.
+      </p>
+      <p className={`setting-row${days > 30 ? ' warn' : ' muted'}`}>
+        {last ? `Last backup from this device: ${timeLabel(last)}${days > 30 ? ' — over a month ago' : ''}` : 'No backup from this device yet.'}
+      </p>
+      <div className="row-buttons left">
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await exportZip({ kind: 'all' });
+            } catch (e) {
+              toast(`Backup failed: ${(e as Error).message}`);
+            } finally {
+              setBusy(false);
+              bump((n) => n + 1);
+            }
+          }}
+        >
+          {busy ? 'Backing up…' : 'Back up now'}
+        </button>
+      </div>
+      {server && (
+        <>
+          <p className={`setting-row${serverDays > 8 || server.backupError ? ' warn' : ''}`}>
+            Weekly server backup:{' '}
+            <b>
+              {server.backupError
+                ? `last run failed (${server.backupError})`
+                : server.lastBackup
+                  ? `${timeLabel(server.lastBackup)}${serverDays > 8 ? ' — overdue' : ''}`
+                  : 'not set up yet'}
+            </b>
+          </p>
+          <p className="muted small">Text and lists only, encrypted, in your private GitHub repo. Photos and videos are only in Back up now.</p>
+          <p className={`setting-row${dbPct >= 0.8 ? ' warn' : ''}`}>
+            Database: <b>{formatBytes(server.dbBytes)}</b> of 500 MB ({Math.round(dbPct * 100)}%)
+            {dbPct >= 1 ? ' — full: new notes may stop saving' : dbPct >= 0.8 ? ' — nearly full' : ''}
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 

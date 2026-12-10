@@ -38,6 +38,8 @@ export interface Plan {
   ok: boolean;
   ops: Op[];
   reply: string;
+  /** Things the app does itself rather than as row changes (pins live in settings; undo uses the undo log). */
+  effect?: { pin: string } | { unpin: string } | { undo: true };
   /** Where the reply's "Open" link goes. */
   open?: { folderId: string; noteId?: string };
   /** Switch the screen there now (spec: switching to a folder or note by name). */
@@ -271,10 +273,11 @@ export async function planParsed(parsed: Parsed, ctx: Ctx, lookup: Lookup, env: 
     case 'error':
       return fail(`${parsed.message} Nothing saved.`);
     case 'undo':
-      return notYet('Undo', 3);
+      return { ok: true, ops: [], reply: 'Undo', effect: { undo: true } };
     case 'pin':
+      return { ok: true, ops: [], reply: `Pinned the search "${parsed.term}".`, effect: { pin: parsed.term } };
     case 'unpin':
-      return notYet('Pinned searches', 3);
+      return { ok: true, ops: [], reply: `Unpinned the search "${parsed.term}".`, effect: { unpin: parsed.term } };
     case 'newVersion':
       return notYet('Versions', 4);
 

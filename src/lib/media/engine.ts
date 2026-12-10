@@ -356,4 +356,15 @@ export class MediaEngine {
     if (m.status !== 'ready' || !this.online()) return null;
     return this.signedUrl(m, m.original_name, true);
   }
+
+  /** The original file itself, for exports: from this device, or downloaded. */
+  async originalBlob(m: Media): Promise<Blob | null> {
+    const orig = await this.d.blobs.get([m.id, m.original_name]);
+    if (orig) return orig.blob;
+    if (m.status !== 'ready' || !this.online()) return null;
+    const url = await this.signedUrl(m, m.original_name, true);
+    if (!url) return null;
+    const r = await fetch(url);
+    return r.ok ? r.blob() : null;
+  }
 }
