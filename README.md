@@ -1,6 +1,6 @@
 # Notes — chat-style personal notes app
 
-Stage 1 of 9: accounts, row-level security, nested folders, notes, central notes,
+Stages 1–2 of 9: accounts, row-level security, nested folders, notes, central notes,
 bubbles, checklists, the home chat and composer, hold menus, side flip,
 offline-first storage with a sync queue, offline search, and basic theming.
 
@@ -56,6 +56,31 @@ tools/local-stack/     scripts the builder uses to test against a real Postgres 
      - `NODE_VERSION` = `22`
 4. Deploy. Every push to `main` redeploys automatically.
 
+## 2b. Photo and video storage (Cloudflare R2, stage 2)
+
+Photos and videos are stored in a private R2 bucket. The `media` Supabase Edge
+Function (in `supabase/functions/media`) hands out short-lived upload/view links,
+so the bucket keys never reach the phone.
+
+1. Cloudflare dashboard → **R2 Object Storage** → turn it on (Cloudflare may ask for a
+   payment method; the free tier is 10 GB stored, then $0.015 per GB a month, no download fees).
+2. **Create bucket** → name `notes-media`, location Automatic, Standard storage.
+3. Bucket → **Settings → CORS policy → Add/Edit**, paste:
+   ```json
+   [{ "AllowedOrigins": ["*"], "AllowedMethods": ["GET", "PUT", "HEAD"], "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600 }]
+   ```
+   (Links are signed and expire, so allowing any origin is safe.)
+4. R2 overview → **Manage API tokens → Create API token**: permission **Object Read & Write**,
+   apply to **notes-media** only. Copy the **Access Key ID** and **Secret Access Key**
+   (shown once), and your **Account ID** (R2 overview page).
+5. Supabase → **Edge Functions → Secrets** → add:
+   `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (= `notes-media`).
+6. Deploy the function if it isn't yet: `supabase functions deploy media --no-verify-jwt`
+   (it checks the sign-in itself).
+
+Until the secrets are set, photos still show on the phone that sent them and wait
+in the upload queue; they upload as soon as storage is ready.
+
 ## 3. Install it on your phone
 
 - **Android (Chrome):** open the site → menu ⋮ → **Install app** (or "Add to Home screen").
@@ -83,6 +108,9 @@ Open it from the home-screen icon after installing, so it runs as an app and kee
 11. Airplane mode: send a few messages, close and reopen the app — they're still there.
     Turn the network back on — the dot at the top turns green when they're synced.
 12. Sign in on a second device: everything appears there too.
+13. Photos: tap the paperclip, pick photos/videos, add a caption, send. The bubble shows at once;
+    "Preparing…" then "Uploading…" until it's done. Tap a photo for the full-screen viewer
+    (pinch, double-tap, swipe, ⬇ for the original). Settings → Photos and videos shows the meter.
 
 ## Develop
 
