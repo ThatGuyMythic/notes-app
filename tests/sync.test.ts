@@ -27,7 +27,7 @@ class FakeBackend implements Backend {
   functionsUrl = '';
   publicKey = '';
   async myStorage() { return { originals: 0, display: 0, files: 0 }; }
-  async serverStatus() { return { dbBytes: 0, lastBackup: null, backupError: null }; }
+  async serverStatus() { return { dbBytes: 0 }; }
   async applyBatch(ops: Op[]) {
     if (this.mode === 'offline') throw new BackendError('Failed to fetch', 'network');
     if (this.mode === 'reject') throw new BackendError('A folder named "ideas" already exists', 'rejected');

@@ -808,13 +808,12 @@ export function SettingsScreen() {
 function BackupSection() {
   const [busy, setBusy] = useState(false);
   const [, bump] = useState(0);
-  const [server, setServer] = useState<{ dbBytes: number; lastBackup: string | null; backupError: string | null } | null>(null);
+  const [server, setServer] = useState<{ dbBytes: number } | null>(null);
   useEffect(() => {
     backend.serverStatus().then(setServer, () => setServer(null));
   }, []);
   const DB_LIMIT = 500 * 1024 ** 2;
   const dbPct = server ? server.dbBytes / DB_LIMIT : 0;
-  const serverDays = server?.lastBackup ? (Date.now() - new Date(server.lastBackup).getTime()) / 86_400_000 : Infinity;
   let last: string | null = null;
   try {
     last = localStorage.getItem('lastBackupAt');
@@ -852,17 +851,6 @@ function BackupSection() {
       </div>
       {server && (
         <>
-          <p className={`setting-row${serverDays > 8 || server.backupError ? ' warn' : ''}`}>
-            Weekly server backup:{' '}
-            <b>
-              {server.backupError
-                ? `last run failed (${server.backupError})`
-                : server.lastBackup
-                  ? `${timeLabel(server.lastBackup)}${serverDays > 8 ? ' — overdue' : ''}`
-                  : 'not set up yet'}
-            </b>
-          </p>
-          <p className="muted small">Text and lists only, encrypted, in your private GitHub repo. Photos and videos are only in Back up now.</p>
           <p className={`setting-row${dbPct >= 0.8 ? ' warn' : ''}`}>
             Database: <b>{formatBytes(server.dbBytes)}</b> of 500 MB ({Math.round(dbPct * 100)}%)
             {dbPct >= 1 ? ' — full: new notes may stop saving' : dbPct >= 0.8 ? ' — nearly full' : ''}
