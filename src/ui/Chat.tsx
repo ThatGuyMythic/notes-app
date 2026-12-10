@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  currentUser, deleteEntry, undoMessage, undoOffer, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
+  currentUser, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
@@ -20,6 +20,7 @@ export interface ChatProps {
   versionId?: string | null;
   thread: string;
   label: string;
+  placeholder?: string;
   folders: Folder[];
   empty?: React.ReactNode;
   header?: React.ReactNode;
@@ -195,12 +196,13 @@ export function Chat(p: ChatProps) {
           <span>Sent</span>
           <button className="undo-btn" onClick={runUndo}>Undo</button>
           <span className="undo-time">{Math.max(0, Math.ceil((undo.until - Date.now()) / 1000))}s</span>
-          <span key={undo.msgId} className="undo-track" style={{ animationDuration: '60000ms', animationDelay: `${-(60_000 - Math.max(0, undo.until - Date.now()))}ms` }} />
+          <span key={undo.msgId} className="undo-track" style={{ animationDuration: `${UNDO_BUTTON_MS}ms`, animationDelay: `${-(UNDO_BUTTON_MS - Math.max(0, undo.until - Date.now()))}ms` }} />
         </div>
       )}
       <Composer
         mode={p.mode}
         label={p.label}
+        placeholder={p.placeholder}
         folders={p.folders}
         folderId={p.folderId}
         side={side}

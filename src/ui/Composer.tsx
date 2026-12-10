@@ -13,6 +13,8 @@ type Box =
 export interface ComposerProps {
   mode: 'home' | 'folder' | 'note';
   label: string;
+  /** Shown in the empty text box, e.g. "Add to spec". */
+  placeholder?: string;
   folders: Folder[];
   /** Current folder (main at home). */
   folderId: string;
@@ -283,7 +285,7 @@ export function Composer(p: ComposerProps) {
           ref={ta}
           rows={1}
           value={text}
-          placeholder={picked.length ? 'Add a caption…' : p.mode === 'home' ? 'Name, #folder or *note…' : 'Message'}
+          placeholder={picked.length ? 'Add a caption…' : p.mode === 'home' ? 'Name, #folder or *note…' : p.placeholder ?? 'Message'}
           onPaste={(e) => {
             if (e.clipboardData.files.length) {
               e.preventDefault();

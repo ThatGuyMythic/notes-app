@@ -126,11 +126,15 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
       await db.undo_log.where('at').below(Date.now() - 10 * UNDO_WINDOW_MS).delete();
     }
   }
-  undoOffer.set(undoable ? { msgId, until: Date.now() + UNDO_WINDOW_MS } : null);
+  undoOffer.set(undoable ? { msgId, until: Date.now() + UNDO_BUTTON_MS } : null);
   return { ...plan, msgId: undoable ? msgId : undefined };
 }
 
-/** The Undo button's state: the last send, for 60 seconds, whichever chat it opened. */
+/**
+ * The Undo button's state: shown for a few seconds after a send, whichever chat
+ * it opened. Sending "undo" still works for the full minute.
+ */
+export const UNDO_BUTTON_MS = 5_000;
 type Offer = { msgId: string; until: number } | null;
 let offer: Offer = null;
 const offerSubs = new Set<() => void>();

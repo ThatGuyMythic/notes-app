@@ -638,6 +638,7 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
             noteId={central?.id ?? null}
             thread={central ? `n:${central.id}` : `f:${id}`}
             label={`Adding to: ${path[path.length - 1]} (central)`}
+            placeholder={`Add to ${path[path.length - 1]}`}
             folders={folders}
             empty={<div className="empty small"><p>Type below to add to this folder’s central note.</p></div>}
           />
@@ -671,6 +672,17 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
   // null = the current version (follows a new version as soon as it is made)
   const [picked, setPicked] = useState<string | null>(openVersion ?? null);
   const menu = useNoteMenu();
+  // desktop: Ctrl+[ and Ctrl+] (Cmd on Mac) move between versions
+  const goRef = useRef<(step: number) => void>(() => {});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || (e.key !== '[' && e.key !== ']')) return;
+      e.preventDefault();
+      goRef.current(e.key === '[' ? -1 : 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   if (note === undefined) {
     return (
       <div className="screen">
@@ -688,6 +700,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
     if (next) setPicked(next.is_current ? null : next.id);
   };
   const canVersion = !note.is_central && note.type === 'chat';
+  goRef.current = go;
 
   async function startVersion() {
     if (!shown) return;
@@ -741,13 +754,6 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
           </div>
           <h1>{note.title ?? 'central'}</h1>
         </div>
-        {canVersion && pos.count > 1 && (
-          <div className="version-nav" role="group" aria-label="Versions">
-            <button className="icon-btn small" aria-label="Older version" disabled={pos.index <= 1} onClick={() => go(-1)}><Icon name="back" size={16} /></button>
-            <button className="version-tag" onClick={() => versionActions[0]?.run()} title="Choose version">v{pos.index} of {pos.count}</button>
-            <button className="icon-btn small flip-x" aria-label="Newer version" disabled={pos.index >= pos.count} onClick={() => go(1)}><Icon name="back" size={16} /></button>
-          </div>
-        )}
         <SyncDot />
         {canVersion && (
           <button className="icon-btn" aria-label="New version" title="New version" onClick={startVersion}><Icon name="layers" /></button>
@@ -757,10 +763,25 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
         )}
         <NavButton />
       </header>
-      {shown && !shown.is_current && (
-        <div className="old-version-bar">
-          Viewing v{pos.index} — not the newest. New bubbles go here.
-          <button onClick={() => setPicked(null)}>Go to newest</button>
+      {canVersion && pos.count > 1 && (
+        <div className={`version-bar${shown && !shown.is_current ? ' old' : ''}`} role="group" aria-label="Versions">
+          <button className="ver-arrow" aria-label="Older version" title="Older version (Ctrl+[)" disabled={pos.index <= 1} onClick={() => go(-1)}>
+            <Icon name="back" size={18} />
+          </button>
+          <button className="ver-label" onClick={() => versionActions[0]?.run()} title="Choose version">
+            Version {pos.index} of {pos.count}
+          </button>
+          <button className="ver-arrow flip-x" aria-label="Newer version" title="Newer version (Ctrl+])" disabled={pos.index >= pos.count} onClick={() => go(1)}>
+            <Icon name="back" size={18} />
+          </button>
+          {shown && !shown.is_current ? (
+            <>
+              <span className="ver-note">older version</span>
+              <button className="ver-newest" onClick={() => setPicked(null)}>Go to newest</button>
+            </>
+          ) : (
+            <span className="ver-note">newest</span>
+          )}
         </div>
       )}
       <StickyStrip folderId={note.folder_id} currentNoteId={note.id} />
@@ -771,6 +792,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
         versionId={shown?.id ?? null}
         thread={`n:${note.id}`}
         label={`Adding to: ${note.title ?? 'central'}${pos.count > 1 ? ` (v${pos.index})` : ''}`}
+        placeholder={`Add to ${note.title ?? 'central'}${pos.count > 1 ? ` · v${pos.index}` : ''}`}
         folders={folders}
         empty={
           <div className="empty small">
