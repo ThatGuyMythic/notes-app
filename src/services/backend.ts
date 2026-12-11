@@ -43,7 +43,10 @@ export interface Backend {
   onAuthLost?(cb: () => void): () => void;
   /** Called when someone arrives from a "set a new password" email link. */
   onPasswordRecovery(cb: () => void): () => void;
-  usernameAvailable(username: string): Promise<boolean>;
+  /** Why a username can't be used (taken, not allowed…), or null when it's fine. */
+  usernameProblem(username: string): Promise<string | null>;
+  /** The name friends see. */
+  setDisplayName(name: string): Promise<void>;
   /** Applies one message's ops atomically. */
   applyBatch(ops: Op[]): Promise<void>;
   /** Rows changed after `since`, oldest first. */
@@ -215,10 +218,17 @@ class SupabaseBackend implements Backend {
     await this.client.auth.signOut({ scope: 'local' });
   }
 
-  async usernameAvailable(username: string) {
-    const { data, error } = await this.client.rpc('username_available', { u: username });
+  async usernameProblem(username: string) {
+    const { data, error } = await this.client.rpc('username_problem', { u: username });
     if (error) throw classify(error);
-    return Boolean(data);
+    return (data as string | null) ?? null;
+  }
+
+  async setDisplayName(name: string) {
+    const { data } = await this.client.auth.getUser();
+    if (!data.user) throw new BackendError('Sign in again first.', 'auth');
+    const { error } = await this.client.from('profiles').update({ display_name: name.trim() }).eq('id', data.user.id);
+    if (error) throw classify(error);
   }
 
   async applyBatch(ops: Op[]) {

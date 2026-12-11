@@ -14,7 +14,7 @@ import { fromEditable, hasLinks, type LinkDraft, plainText, segments, toEditable
 import { Icon } from './Icon';
 import { embedUrl } from './Links';
 import { Composer } from './Composer';
-import { timeLabel, useHold, usePrefs } from './hooks';
+import { timeLabel, useHold, useNameOf, usePrefs } from './hooks';
 import { MediaGroup } from './Media';
 import { Sheet, useUi } from './ui';
 import { permIn, type ViewFolder } from '../lib/folders';
@@ -87,7 +87,9 @@ export function Chat(p: ChatProps) {
     const [fs, ms] = await Promise.all([db.folders.toArray(), db.folder_members.toArray()]);
     return { add: permIn(p.folderId, 'add', fs, ms, me), edit: permIn(p.folderId, 'edit', fs, ms, me), delete: permIn(p.folderId, 'delete', fs, ms, me) };
   }, [shared, p.folderId, me]) ?? { add: true, edit: true, delete: true };
-  const authors = useLiveQuery(async () => (shared ? new Map((await db.profiles.toArray()).map((x) => [x.id, x.display_name || x.username])) : new Map<string, string>()), [shared]);
+  const nameOf = useNameOf();
+  const authorList = useLiveQuery(async () => (shared ? await db.profiles.toArray() : []), [shared]);
+  const authors = authorList && new Map(authorList.map((x) => [x.id, nameOf(x.id, x.display_name, x.username)]));
 
   // put an earlier text back (it becomes the newest version; nothing is lost)
   async function restoreVersion(e: Entry, body: string) {
@@ -591,7 +593,9 @@ function EditsSheet({ entry, canRestore, onRestore, onClose }: { entry: Entry; c
   const ui = useUi();
   const live = useLiveQuery(() => db.entries.get(entry.id), [entry.id]) ?? entry;
   const edits = useLiveQuery(() => db.entry_edits.where('entry_id').equals(entry.id).toArray(), [entry.id]) ?? [];
-  const names = useLiveQuery(async () => new Map((await db.profiles.toArray()).map((p) => [p.id, p.display_name || p.username])), []) ?? new Map<string, string>();
+  const nameOf = useNameOf();
+  const people = useLiveQuery(() => db.profiles.toArray(), []) ?? [];
+  const names = new Map(people.map((p) => [p.id, nameOf(p.id, p.display_name, p.username)]));
   const me = currentUser();
   const who = (id: string | null | undefined) => (id ? (id === me ? 'You' : names.get(id) ?? 'Someone') : 'Someone');
   const versions = [

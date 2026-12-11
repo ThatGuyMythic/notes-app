@@ -1305,8 +1305,27 @@ export function SettingsScreen() {
 
         <section>
           <h4>Account</h4>
-          <p className="setting-row">{profile ? <>Signed in as <b>@{profile.username}</b> ({profile.display_name})</> : 'Signed in'}</p>
+          <p className="setting-row">{profile ? <>Signed in as <b>@{profile.username}</b> · friends see you as <b>{profile.display_name || profile.username}</b></> : 'Signed in'}</p>
           <div className="row-buttons left">
+            {profile && (
+              <button
+                className="btn"
+                onClick={async () => {
+                  const n = await ui.prompt('Your name (what friends see)', profile.display_name || '', 'Save');
+                  if (n === null || !n.trim() || n.trim() === profile.display_name) return;
+                  try {
+                    await backend.setDisplayName(n.trim().slice(0, 40));
+                    await db.profiles.update(profile.id, { display_name: n.trim().slice(0, 40) });
+                    sync.kick(0);
+                    toast('Name changed.');
+                  } catch (err) {
+                    toast((err as Error).message);
+                  }
+                }}
+              >
+                Change your name
+              </button>
+            )}
             <button
               className="btn"
               onClick={() =>

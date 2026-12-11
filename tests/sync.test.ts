@@ -22,7 +22,8 @@ class FakeBackend implements Backend {
   async signIn() {}
   async signUp() { return { needsConfirmation: false }; }
   async signOut() {}
-  async usernameAvailable() { return true; }
+  async usernameProblem() { return null; }
+  async setDisplayName() {}
   async accessToken() { return 'tok'; }
   functionsUrl = '';
   publicKey = '';

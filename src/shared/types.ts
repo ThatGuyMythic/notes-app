@@ -168,6 +168,8 @@ export interface Prefs {
   stickyOrder?: Record<string, string[]>;
   /** In-app sounds (see src/lib/sounds.ts). */
   sounds?: Partial<import('../lib/sounds').SoundPrefs>;
+  /** My own names for friends (user id → nickname); only I see them. */
+  nicknames?: Record<string, string>;
   /** Reading text size. */
   textSize?: 'small' | 'normal' | 'large' | 'xl';
   /** Any background colour (replaces the base's background); null = the base's. */

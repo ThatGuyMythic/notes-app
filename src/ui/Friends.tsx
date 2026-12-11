@@ -1,7 +1,7 @@
 // Friends tab, plus the Share and Members sheets for shared folders.
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useState } from 'react';
-import { currentUser, toast } from '../lib/app';
+import { currentUser, savePrefs, toast } from '../lib/app';
 import { db } from '../lib/db';
 import type { ViewFolder } from '../lib/folders';
 import {
@@ -9,7 +9,7 @@ import {
   setFolderReminders, setMemberPermissions, setMyFolderName, stopSharing, type Friend, type Invite,
 } from '../lib/sharing';
 import { Icon } from './Icon';
-import { useFolderMembers } from './hooks';
+import { useFolderMembers, useNameOf, usePrefs } from './hooks';
 import { NavButton } from './nav';
 import { Sheet, useUi } from './ui';
 
@@ -58,6 +58,8 @@ function useServerList<T>(load: () => Promise<[T[] | null, string | null]>) {
 }
 
 export function FriendsScreen() {
+  const nameOf = useNameOf();
+  const nicknames = usePrefs().nicknames;
   const ui = useUi();
   const friends = useServerList<Friend>(listFriends);
   const invites = useServerList<Invite>(listInvites);
@@ -81,12 +83,26 @@ export function FriendsScreen() {
   const accepted = list.filter((f) => f.status === 'accepted');
 
   function friendMenu(f: Friend) {
-    ui.actions(f.display_name || f.username, [
+    ui.actions(nameOf(f.user_id, f.display_name, f.username), [
+      ...(f.status === 'accepted'
+        ? [{
+            label: nicknames[f.user_id] ? 'Change nickname' : 'Give a nickname',
+            hint: 'Only you see it',
+            run: async () => {
+              const n = await ui.prompt(`Your name for @${f.username} (only you see it; leave empty to remove)`, nicknames[f.user_id] ?? '', 'Save');
+              if (n === null) return;
+              const next = { ...nicknames };
+              if (n.trim()) next[f.user_id] = n.trim().slice(0, 40);
+              else delete next[f.user_id];
+              await savePrefs({ nicknames: next });
+            },
+          }]
+        : []),
       {
         label: f.status === 'accepted' ? 'Remove friend' : 'Cancel request',
         danger: true,
         run: async () => {
-          if (f.status === 'accepted' && !(await ui.confirm(`Remove ${f.display_name || f.username} as a friend? Folders you already share stay shared.`, 'Remove'))) return;
+          if (f.status === 'accepted' && !(await ui.confirm(`Remove ${nameOf(f.user_id, f.display_name, f.username)} as a friend? Folders you already share stay shared.`, 'Remove'))) return;
           const err = await removeFriend(f.user_id);
           if (err) toast(err);
           await refresh();
@@ -137,7 +153,7 @@ export function FriendsScreen() {
             <h2 className="section-title">Friend requests</h2>
             {incoming.map((f) => (
               <div key={f.friendship_id} className="row card-row">
-                <Person name={f.display_name || f.username} username={f.username} />
+                <Person name={nameOf(f.user_id, f.display_name, f.username)} username={f.username} />
                 <button className="btn small" onClick={async () => { const e = await answerFriend(f.friendship_id, false); if (e) toast(e); await refresh(); }}>Decline</button>
                 <button className="btn primary small" onClick={async () => { const e = await answerFriend(f.friendship_id, true); if (e) toast(e); await refresh(); }}>Accept</button>
               </div>
@@ -153,7 +169,7 @@ export function FriendsScreen() {
           )}
           {accepted.map((f) => (
             <button key={f.friendship_id} className="row" onClick={() => friendMenu(f)}>
-              <Person name={f.display_name || f.username} username={f.username} />
+              <Person name={nameOf(f.user_id, f.display_name, f.username)} username={f.username} />
             </button>
           ))}
         </section>
@@ -163,7 +179,7 @@ export function FriendsScreen() {
             <h2 className="section-title">Waiting for an answer</h2>
             {sent.map((f) => (
               <button key={f.friendship_id} className="row" onClick={() => friendMenu(f)}>
-                <Person name={f.display_name || f.username} username={f.username} />
+                <Person name={nameOf(f.user_id, f.display_name, f.username)} username={f.username} />
                 <span className="row-sub">sent</span>
               </button>
             ))}
@@ -176,6 +192,7 @@ export function FriendsScreen() {
 
 /** Pick friends to invite into a folder. */
 export function ShareSheet({ folder, onClose }: { folder: ViewFolder; onClose: () => void }) {
+  const nameOf = useNameOf();
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -207,7 +224,7 @@ export function ShareSheet({ folder, onClose }: { folder: ViewFolder; onClose: (
                 setPicked(next);
               }}
             />
-            <Person name={f.display_name || f.username} username={f.username} size={30} />
+            <Person name={nameOf(f.user_id, f.display_name, f.username)} username={f.username} size={30} />
           </label>
         ))}
       </div>
@@ -229,6 +246,7 @@ export function ShareSheet({ folder, onClose }: { folder: ViewFolder; onClose: (
 
 /** Who's in a shared folder, what each may do, and leaving / stopping. */
 export function MembersSheet({ folder, onClose }: { folder: ViewFolder; onClose: () => void }) {
+  const names = useNameOf();
   const ui = useUi();
   const me = currentUser();
   const members = useFolderMembers(folder.id) ?? [];
@@ -237,7 +255,7 @@ export function MembersSheet({ folder, onClose }: { folder: ViewFolder; onClose:
   const mine = members.find((m) => m.user_id === me);
   const nameOf = (uid: string) => {
     const p = profiles.find((x) => x?.id === uid);
-    return p ? p.display_name || p.username : 'Someone';
+    return p ? names(p.id, p.display_name, p.username) : 'Someone';
   };
   const sorted = [...members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : nameOf(a.user_id).localeCompare(nameOf(b.user_id))));
   const done = (err: string | null) => err && toast(err);

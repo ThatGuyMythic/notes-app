@@ -174,7 +174,8 @@ function AuthScreen({ expired }: { expired: boolean }) {
       } else {
         const u = username.trim().toLowerCase();
         if (!/^[a-z0-9_]{3,20}$/.test(u)) throw new Error('Username: 3–20 characters, letters, numbers or _.');
-        if (!(await backend.usernameAvailable(u))) throw new Error(`@${u} is taken.`);
+        const problem = await backend.usernameProblem(u);
+        if (problem) throw new Error(problem);
         if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
         const { needsConfirmation } = await backend.signUp(email.trim(), password, u, displayName.trim() || u);
         if (needsConfirmation) {

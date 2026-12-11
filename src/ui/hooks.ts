@@ -9,8 +9,15 @@ export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
   uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {}, pins: [],
   notify: {}, timezone: '', tutorialSeen: false, folderOrder: {},
-  textSize: 'normal', bgColor: null, bgImage: null, bgFade: 35, sounds: {},
+  textSize: 'normal', bgColor: null, bgImage: null, bgFade: 35, sounds: {}, nicknames: {},
 };
+
+/** How to call someone: my nickname for them, else the name they chose, else their username. */
+export function useNameOf() {
+  const nick = usePrefs().nicknames;
+  return (id: string | null | undefined, displayName?: string | null, username?: string | null) =>
+    (id && nick[id]?.trim()) || displayName || username || 'Someone';
+}
 
 export function usePrefs(): Required<Prefs> {
   const s = useLiveQuery(() => {
