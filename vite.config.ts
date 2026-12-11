@@ -100,10 +100,16 @@ export default defineConfig({
         navigateFallback: '/index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // the whiteboard editor and its fonts load the first time a whiteboard opens, then stay cached
-        globIgnores: ['**/libheif*', 'fonts/**', '**/excalidraw*'],
+        globIgnores: ['**/libheif*', 'fonts/**', '**/excalidraw*', 'ocr/**'],
         manifestTransforms: [async (entries) => withoutWhiteboardChunks(entries)],
         // encoders are big: fetched the first time a photo is sent, then kept for offline
         runtimeCaching: [
+          {
+            // the text reader for transcripts (about 7 MB): fetched the first time it's used, then kept
+            urlPattern: ({ url }) => url.pathname.startsWith('/ocr/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'text-reader', expiration: { maxEntries: 8 } },
+          },
           {
             // the HEIC decoder (2 MB) loads only for HEIC photos
             urlPattern: ({ url }) => /\/assets\/libheif[^/]*\.js$/.test(url.pathname),

@@ -9,3 +9,4 @@ dev-dist
 deno.lock
 public/fonts
 .env.production.local
+public/ocr

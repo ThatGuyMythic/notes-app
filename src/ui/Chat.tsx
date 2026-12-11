@@ -15,6 +15,7 @@ import { Icon } from './Icon';
 import { embedUrl } from './Links';
 import { Composer } from './Composer';
 import { timeLabel, useHold, useNameOf, usePrefs } from './hooks';
+import { TranscriptSheet } from './Transcript';
 import { MediaGroup } from './Media';
 import { Sheet, useUi } from './ui';
 import { permIn, type ViewFolder } from '../lib/folders';
@@ -255,7 +256,20 @@ export function Chat(p: ChatProps) {
     const isMedia = e.type === 'media';
     const mine = mediaOf(e.id).filter((m) => m.uploader_id === currentUser() && m.status === 'ready');
     const ds = datesOf(e.id);
+    const readable = mediaOf(e.id).filter((m) => m.type === 'image' || m.type === 'video');
     ui.actions(e.type === 'checklist' ? `List “${e.body}”` : isMedia ? 'Photos and videos' : 'Bubble', [
+      ...(readable.length
+        ? [{
+            label: 'Make a transcript',
+            hint: 'Turn the text in it into a note',
+            run: async () => {
+              const v = await db.note_versions.get(e.version_id);
+              const n = v ? await db.notes.get(v.note_id) : undefined;
+              if (!n) return toast('This message isn’t in a note any more.');
+              ui.show(<TranscriptSheet items={readable} folderId={n.folder_id} onClose={ui.close} onOpenNote={(id) => ui.push({ name: 'note', id })} />);
+            },
+          }]
+        : []),
       ...(e.type === 'link' ? [] : [{ label: isMedia ? 'Edit caption' : 'Edit', disabled: !can.edit, hint: can.edit ? undefined : 'not allowed here', run: () => startEditing(e) }]),
       ...(e.edited_at && (e.type === 'text' || e.type === 'checklist') ? [{ label: 'See edits', run: () => ui.show(<EditsSheet entry={e} canRestore={can.edit} onRestore={(body) => restoreVersion(e, body)} onClose={ui.close} />) }] : []),
       ...ds.map((d) => ({

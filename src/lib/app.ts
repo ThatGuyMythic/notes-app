@@ -490,6 +490,33 @@ export async function createNote(folderId: string, title: string) {
 }
 
 /**
+ * A note made from a transcript: one bubble per message, on the side it was on screen
+ * (the other person on the left, you on the right). A taken name gets a number.
+ */
+export async function makeTranscriptNote(folderId: string, title: string, messages: { side: 'left' | 'right'; text: string }[]) {
+  const { folders, notes } = await own();
+  let name = title.trim() || 'Transcript';
+  for (let n = 2; noteTitleProblem(name, folderId, folders, notes); n++) {
+    if (n > 50) return { error: noteTitleProblem(name, folderId, folders, notes) + '.', id: null };
+    name = `${title.trim() || 'Transcript'} (${n})`;
+  }
+  const made = newNoteOps(env(), folderId, name);
+  const t0 = Date.now();
+  const ops: Op[] = messages
+    .filter((m) => m.text.trim())
+    .map((m, i) => {
+      const at = new Date(t0 + i).toISOString();
+      return {
+        t: 'entries' as const,
+        op: 'insert' as const,
+        row: { id: uuid(), version_id: made.versionId, author_id: env().userId, side: m.side, type: 'text', body: m.text.trim(), created_at: at, edited_at: null, updated_at: at },
+      };
+    });
+  await run([...made.ops, ...ops]);
+  return { error: null, id: made.noteId };
+}
+
+/**
  * A gathering note from a search: called after the word, in the home folder, and it
  * shows every message with that word. Opening the same word again finds the same note.
  */
