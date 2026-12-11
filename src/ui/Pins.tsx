@@ -84,16 +84,23 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
 
   function down(e: React.PointerEvent, p: Pin) {
     if (e.button !== 0) return;
+    const mouse = e.pointerType === 'mouse';
     const key = keyOf(p);
     const st = {
       key, x: e.clientX, y: e.clientY, held: false, moved: false,
       timer: setTimeout(() => {
-        // the menu opens now; sliding the finger afterwards picks the chip up instead
         st.held = true;
         armReleaseGuard();
+        if (mouse) {
+          // a computer: click and hold picks the chip up to move it (right-click is the menu)
+          st.moved = true;
+          setOrder(pins.map(keyOf));
+          return;
+        }
+        // the menu opens now; sliding the finger afterwards picks the chip up instead
         navigator.vibrate?.(12);
         menu(p);
-      }, HOLD_MS),
+      }, mouse ? 220 : HOLD_MS),
     };
     press.current = st;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);

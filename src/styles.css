@@ -817,3 +817,8 @@ label.setting-row { display: block; padding: 6px 0; }
 .tour-buttons { display: flex; align-items: center; gap: 8px; }
 .tour-banner { display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 12px 10px 12px 14px; border-radius: 14px; background: var(--accent-soft, var(--surface)); }
 .tour-banner > div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+/* computer: click and hold, then drag, to reorder */
+.folder-grid.dragging, .subfolder-row:has(.lifted) { cursor: grabbing; user-select: none; }
+.folder-tile.lifted { transform: scale(1.08); opacity: 0.85; filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.22)); z-index: 2; }
+.subfolder-chip.lifted { transform: scale(1.06); box-shadow: 0 6px 16px rgb(0 0 0 / 0.18); z-index: 2; }
+.folder-grid.dragging .folder-tile:not(.lifted) { transition: transform 0.2s; }

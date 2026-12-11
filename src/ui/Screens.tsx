@@ -1,3 +1,4 @@
+import { useMouseReorder, withOrder } from './reorder';
 import { TourBanner, TutorialSection } from './Tour';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
@@ -209,7 +210,7 @@ function applyOrder(sorted: Note[], order: string[] | undefined) {
 }
 
 function Sticky({
-  note, onTap, onHold, current, small, mouseHold = true, extra,
+  note, onTap, onHold, current, small, mouseHold = false, extra,
 }: { note: Note; onTap(): void; onHold(): void; current?: boolean; small?: boolean; mouseHold?: boolean; extra?: React.HTMLAttributes<HTMLDivElement> & { [k: string]: unknown } }) {
   const hold = useHold(onHold, onTap, { mouseHold });
   const board = useLiveQuery(() => (note.type === 'whiteboard' ? db.whiteboards.get(note.id) : undefined), [note.id, note.type]);
@@ -494,7 +495,7 @@ function HomeHelp() {
       <p><b>Write anything below and send it.</b> It’s saved in your main folder.</p>
       <p>Tap <b>+</b> to make a folder, a note, a checklist, a date or reminder, a whiteboard, or to add photos.</p>
       <p>Folders, Calendar, Links and Friends are along the bottom (on a computer, down the side).</p>
-      <p><b>Hold</b> anything (a message, folder, note or event) for more options.</p>
+      <p><b>Hold</b> anything (a message, folder, note or event) for more options. On a computer, right-click it; click and hold to drag folders and pins into your own order.</p>
     </div>
   );
 }
@@ -606,9 +607,14 @@ export function FoldersTab() {
   const folders = useMyFolders() ?? [];
   const activity = useFolderActivity();
   const menu = useFolderMenu();
-  const top = folders
+  const prefs = usePrefs();
+  const byActivity = folders
     .filter((f) => !f.parent_folder_id)
-    .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (activity?.get(b.id)?.at ?? '').localeCompare(activity?.get(a.id)?.at ?? ''));
+    .sort((a, b) => (activity?.get(b.id)?.at ?? '').localeCompare(activity?.get(a.id)?.at ?? ''));
+  const saved = withOrder(byActivity, (f) => f.id, prefs.folderOrder?.top);
+  // pinned ones stay first
+  const top = [...saved.filter((f) => f.pinned), ...saved.filter((f) => !f.pinned)];
+  const drag = useMouseReorder('folders', top, (f) => f.id, (ids) => void savePrefs({ folderOrder: { ...prefs.folderOrder, top: ids } }));
 
   async function add() {
     const name = await ui.prompt('New folder', '', 'Create');
@@ -626,8 +632,8 @@ export function FoldersTab() {
         <NavButton />
       </header>
       <div className="scroll">
-        <div className="folder-grid">
-          {top.map((f) => (
+        <div className={`folder-grid${drag.dragId ? ' dragging' : ''}`}>
+          {drag.shown.map((f) => (
             <FolderTile
               key={f.id}
               name={f.name}
@@ -635,8 +641,10 @@ export function FoldersTab() {
               glyph={f.avatar}
               shared={f.shared}
               pinned={f.pinned}
-              onTap={() => ui.push({ name: 'folder', id: f.id })}
+              onTap={() => !drag.justDropped() && ui.push({ name: 'folder', id: f.id })}
               onHold={() => menu(f, folders)}
+              extra={drag.props(f.id)}
+              lifted={drag.dragId === f.id}
             />
           ))}
         </div>
@@ -676,7 +684,10 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
     }
   };
   const central = notes.find((n) => n.is_central);
-  const subs = folders.filter((f) => f.parent_folder_id === id).sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
+  const subPrefs = usePrefs();
+  const subsSaved = withOrder(folders.filter((f) => f.parent_folder_id === id).sort((a, b) => a.name.localeCompare(b.name)), (f) => f.id, subPrefs.folderOrder?.[id]);
+  const subs = [...subsSaved.filter((f) => f.pinned), ...subsSaved.filter((f) => !f.pinned)];
+  const subDrag = useMouseReorder(`sub-${id}`, subs, (f) => f.id, (ids) => void savePrefs({ folderOrder: { ...subPrefs.folderOrder, [id]: ids } }));
   const stickies = sortNotes(notes, activity);
 
   if (!folder) {
@@ -735,8 +746,15 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
       {mode === 'notes' ? (
         <div className="folder-grid-view" key="notes">
           <div className="subfolder-row">
-            {subs.map((f) => (
-              <SubfolderChip key={f.id} folder={f} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => folderMenu(f, folders)} />
+            {subDrag.shown.map((f) => (
+              <SubfolderChip
+                key={f.id}
+                folder={f}
+                onTap={() => !subDrag.justDropped() && ui.push({ name: 'folder', id: f.id })}
+                onHold={() => folderMenu(f, folders)}
+                extra={subDrag.props(f.id)}
+                lifted={subDrag.dragId === f.id}
+              />
             ))}
             <button className="subfolder-chip add" onClick={newSub} aria-label="New sub-folder">
               <Icon name="plus" size={16} /> New folder
@@ -771,10 +789,10 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
   );
 }
 
-function SubfolderChip({ folder, onTap, onHold }: { folder: Folder; onTap(): void; onHold(): void }) {
+function SubfolderChip({ folder, onTap, onHold, extra, lifted }: { folder: Folder; onTap(): void; onHold(): void; extra?: Record<string, unknown>; lifted?: boolean }) {
   const hold = useHold(onHold, onTap);
   return (
-    <div className="subfolder-chip" role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onTap()} {...hold}>
+    <div className={`subfolder-chip${lifted ? ' lifted' : ''}`} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onTap()} {...hold} {...extra}>
       <span className="chip-avatar" style={{ background: folder.color }}>{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
       {folder.name}
     </div>

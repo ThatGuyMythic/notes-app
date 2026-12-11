@@ -8,7 +8,7 @@ import { loadViewFolders, type ViewFolder } from '../lib/folders';
 export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
   uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {}, pins: [],
-  notify: {}, timezone: '', tutorialSeen: false,
+  notify: {}, timezone: '', tutorialSeen: false, folderOrder: {},
 };
 
 export function usePrefs(): Required<Prefs> {
@@ -142,8 +142,8 @@ export function useHold(onHold: () => void, onTap?: () => void, opts: { mouseHol
   };
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    // with a mouse, right-click opens the menu; holding may mean something else (dragging)
-    if (e.pointerType === 'mouse' && opts.mouseHold === false) {
+    // with a mouse, right-click opens the menu; click and hold is for dragging things into order
+    if (e.pointerType === 'mouse' && opts.mouseHold !== true) {
       held.current = false;
       return;
     }

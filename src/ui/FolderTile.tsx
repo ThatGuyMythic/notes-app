@@ -21,10 +21,14 @@ export function FolderIcon({ color, glyph, shared, size = 56 }: { color: string;
   );
 }
 
-export function FolderTile(p: { name: string; color: string; glyph?: string | null; shared?: boolean; pinned?: boolean; sub?: string; onTap(): void; onHold(): void }) {
+export function FolderTile(p: {
+  name: string; color: string; glyph?: string | null; shared?: boolean; pinned?: boolean; sub?: string; onTap(): void; onHold(): void;
+  /** Drag-to-order props (computer), and whether this one is being moved. */
+  extra?: Record<string, unknown>; lifted?: boolean;
+}) {
   const hold = useHold(p.onHold, p.onTap);
   return (
-    <div className="folder-tile" role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && p.onTap()} {...hold}>
+    <div className={`folder-tile${p.lifted ? ' lifted' : ''}`} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && p.onTap()} {...hold} {...p.extra}>
       <FolderIcon color={p.color} glyph={p.glyph} shared={p.shared} />
       <span className="ft-name">
         {p.pinned && <Icon name="pin" size={10} />}

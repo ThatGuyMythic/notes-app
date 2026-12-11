@@ -22,7 +22,7 @@ const STEPS: Step[] = [
   { route: 'home', target: '[data-tour="create"]', title: 'Make things with +', text: 'Tap + to make a folder, a note, a checklist, a date or reminder, a whiteboard, or to add photos and videos.' },
   { route: 'home', target: '.search-bar', title: 'Search', text: 'Find any word in your notes, lists and whiteboards. Pin a search to keep it at the top.' },
   { route: 'folders', target: '[data-tour="new-folder"]', title: 'Folders', text: 'Tap New folder to make one, and a folder to open it. Inside, New note makes a note.' },
-  { route: 'folders', target: '.folder-grid', title: 'Hold for options', text: 'Hold a folder, note, message or event for its options: rename, move, share, color, delete and more.' },
+  { route: 'folders', target: '.folder-grid', title: 'Hold for options', text: 'Hold a folder, note, message or event for its options: rename, move, share, color, delete and more. On a computer, right-click instead, and click and hold to drag things into your own order.' },
   { route: 'calendar', target: '[data-tour="new-event"]', title: 'Calendar and reminders', text: 'Pick a day and tap New event. Events can repeat and remind you. Hold one to edit it or add it to other days.' },
   { route: 'links', target: '[data-tour="new-link"]', title: 'Links', text: 'Save web links here and sort them into folders.' },
   { route: 'friends', target: '[data-tour="add-friend"]', title: 'Friends', text: 'Add friends by username. Then share a folder: hold it and choose Share.' },

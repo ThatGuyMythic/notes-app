@@ -162,6 +162,8 @@ export interface Prefs {
   pins?: Pin[];
   /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
   stickyOrder?: Record<string, string[]>;
+  /** Folder order set by dragging on a computer: "top" or a parent folder's id -> folder ids. */
+  folderOrder?: Record<string, string[]>;
   /** The first-time tutorial banner was started or closed. */
   tutorialSeen?: boolean;
 }
