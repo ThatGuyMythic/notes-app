@@ -42,6 +42,9 @@ with sync_playwright() as p:
         for side, text in got: print(f'   {side:5} {text}')
         page.screenshot(path=f'/tmp/transcript_{name.split(".")[0]}_{SIZE}.png')
         if name == 'chat_light.png':
+            with page.expect_download() as dl: page.get_by_role('button', name='Download .txt').click()
+            d = dl.value; path = d.path(); body = open(path, encoding='utf-8').read()
+            print('   download:', d.suggested_filename, '|', body.splitlines()[:2], '| lines:', len(body.splitlines()))
             page.get_by_role('button', name='Make a note').click(); page.wait_for_timeout(400)
             f = page.locator('.sheet input').last; print('   suggested name:', f.input_value()); f.press('Enter'); page.wait_for_timeout(2500)
             print('   opened:', page.locator('header h1').first.inner_text(), '| bubbles:', [(('right' if 'right' in (c or '') else 'left')) for c in page.locator('.bubble-row').evaluate_all('els => els.map(e => e.className)')])

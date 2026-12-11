@@ -69,6 +69,18 @@ export function TranscriptSheet({ items, folderId, onClose, onOpenNote }: { item
   const text = () =>
     msgs.map((m) => (result?.kind === 'conversation' ? `${m.side === 'left' ? result.title ?? 'Them' : 'Me'}: ${m.text}` : m.text)).join('\n');
 
+  /** The transcript as a plain .txt file, saved to the device. */
+  function downloadTxt() {
+    const name = (result?.title ? `Chat with ${result.title}` : 'Transcript').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Transcript';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text() + '\n'], { type: 'text/plain;charset=utf-8' }));
+    a.download = `${name} ${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  }
+
   async function makeNote() {
     const suggested = result?.title ? `Chat with ${result.title}` : result?.kind === 'conversation' ? 'Chat transcript' : 'Transcript';
     const name = await ui.prompt('Name the note', suggested, 'Make note');
@@ -129,11 +141,12 @@ export function TranscriptSheet({ items, folderId, onClose, onOpenNote }: { item
               </div>
             ))}
           </div>
-          <div className="row-buttons">
+          <div className="row-buttons transcript-actions">
             {result.kind === 'conversation' && (
               <button className="btn" onClick={() => setMsgs(msgs.map((x) => ({ ...x, side: x.side === 'left' ? 'right' : 'left' })))}>Swap sides</button>
             )}
             <button className="btn" onClick={() => void navigator.clipboard?.writeText(text()).then(() => toast('Copied.'))}>Copy text</button>
+            <button className="btn" onClick={downloadTxt}>Download .txt</button>
             <button className="btn primary" disabled={busy} onClick={() => void makeNote()}>Make a note</button>
           </div>
         </>
