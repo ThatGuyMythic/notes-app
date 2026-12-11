@@ -860,3 +860,5 @@ html[data-chat-image] .bubble { box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
 .range-row input { flex: 1; }
 .sound-row { display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 26px; font-size: 14px; }
 .sound-row > span { min-width: 76px; }
+.picker-grid { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.pick-day { -webkit-touch-callout: none; }

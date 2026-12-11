@@ -1,7 +1,7 @@
 // Calendar tab: a month with dots (single days) and bars (ranges); tap a day to
 // list every note tied to it. "Created" shows notes by the day they were made.
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { addDateToDays, toast } from '../lib/app';
 import { db } from '../lib/db';
@@ -311,17 +311,84 @@ function DaysPicker({ date, today, onClose, onDone }: { date: NoteDate; today: s
       return next;
     });
   const list = [...chosen].sort();
+
+  // Hold a day and slide (or click and drag) to pick every day in between, like
+  // picking photos in a gallery. Starting on a picked day un-picks the run instead.
+  const grid = useRef<HTMLDivElement>(null);
+  const sweep = useRef<{ start: string; add: boolean; base: Set<string>; active: boolean; x: number; y: number; timer?: ReturnType<typeof setTimeout>; last?: string } | null>(null);
+  const swept = useRef(0);
+  const dayAt = (x: number, y: number) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-day]')?.dataset.day;
+  const applySweep = (to: string) => {
+    const sw = sweep.current;
+    if (!sw || sw.last === to) return;
+    sw.last = to;
+    const [a, b] = sw.start < to ? [sw.start, to] : [to, sw.start];
+    const next = new Set(sw.base);
+    for (let d = a; d <= b; d = addDays(d, 1)) {
+      if (occursOn(date, d)) continue;
+      if (sw.add) next.add(d);
+      else next.delete(d);
+    }
+    setChosen(next);
+  };
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    // while sweeping with a finger, the sheet mustn't scroll
+    const stop = (e: TouchEvent) => sweep.current?.active && e.cancelable && e.preventDefault();
+    el.addEventListener('touchmove', stop, { passive: false });
+    return () => el.removeEventListener('touchmove', stop);
+  }, []);
+  const onDown = (e: React.PointerEvent, day: string) => {
+    if (e.button !== 0 || occursOn(date, day)) return;
+    const sw = { start: day, add: !chosen.has(day), base: new Set(chosen), active: false, x: e.clientX, y: e.clientY } as NonNullable<typeof sweep.current>;
+    sweep.current = sw;
+    if (e.pointerType !== 'mouse') {
+      sw.timer = setTimeout(() => {
+        sw.active = true;
+        navigator.vibrate?.(10);
+        applySweep(day);
+      }, 260);
+    }
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const sw = sweep.current;
+    if (!sw) return;
+    if (!sw.active) {
+      const far = Math.hypot(e.clientX - sw.x, e.clientY - sw.y) > 8;
+      if (e.pointerType === 'mouse') {
+        const d = dayAt(e.clientX, e.clientY);
+        if (d && d !== sw.start) {
+          sw.active = true;
+          applySweep(d);
+        }
+      } else if (far) {
+        clearTimeout(sw.timer);
+        sweep.current = null; // a scroll
+      }
+      return;
+    }
+    const d = dayAt(e.clientX, e.clientY);
+    if (d) applySweep(d);
+  };
+  const onUp = () => {
+    const sw = sweep.current;
+    sweep.current = null;
+    if (!sw) return;
+    clearTimeout(sw.timer);
+    if (sw.active) swept.current = Date.now();
+  };
   return (
     <Sheet title="Add to other dates" onClose={onClose}>
       <p className="muted small">
-        {describeDate(date, today)} — tap every day it should also be on.{date.repeat || date.repeats_yearly ? ' The copies happen once each (they don’t repeat).' : ''}
+        {describeDate(date, today)} — tap every day it should also be on, or hold a day and slide to pick a run of days.{date.repeat || date.repeats_yearly ? ' The copies happen once each (they don’t repeat).' : ''}
       </p>
       <div className="cal-nav picker-head">
         <button className="ver-arrow" aria-label="Previous month" onClick={() => step(-1)}><Icon name="back" size={18} /></button>
         <b>{MONTHS[month.m - 1]} {month.y}</b>
         <button className="ver-arrow flip-x" aria-label="Next month" onClick={() => step(1)}><Icon name="back" size={18} /></button>
       </div>
-      <div className="cal-grid picker-grid">
+      <div className="cal-grid picker-grid" ref={grid} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={(e) => e.pointerType === 'mouse' && onUp()}>
         {WEEK.map((w, i) => <span key={i} className="cal-wd">{w}</span>)}
         {monthGrid(month.y, month.m).map((day) => {
           const { m, d } = parseYmd(day);
@@ -333,7 +400,9 @@ function DaysPicker({ date, today, onClose, onDone }: { date: NoteDate; today: s
               aria-pressed={chosen.has(day)}
               aria-label={`${MONTHS[m - 1]} ${d}${original ? ', already on this day' : ''}`}
               disabled={original}
-              onClick={() => toggle(day)}
+              data-day={day}
+              onPointerDown={(e) => onDown(e, day)}
+              onClick={() => Date.now() - swept.current > 400 && toggle(day)}
             >
               {d}
             </button>
