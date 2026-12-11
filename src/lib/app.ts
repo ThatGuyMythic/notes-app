@@ -490,6 +490,43 @@ export async function createNote(folderId: string, title: string) {
   return { error: null, id: made.noteId };
 }
 
+/**
+ * A gathering note from a search: called after the word, in the home folder, and it
+ * shows every message with that word. Opening the same word again finds the same note.
+ */
+export async function makeGatheringNote(term: string): Promise<{ error: string | null; id: string | null }> {
+  const q = term.trim();
+  if (!q) return { error: 'Type a word to gather.', id: null };
+  const { folders, notes } = await own();
+  const existing = notes.find((n) => n.search_query?.toLowerCase() === q.toLowerCase());
+  if (existing) return { error: null, id: existing.id };
+  const prefs = (await db.settings.get(env().userId))?.prefs as { autoOpenFolderId?: string | null } | undefined;
+  const home = folders.find((f) => f.id === prefs?.autoOpenFolderId) ?? folders.find((f) => f.is_main && f.owner_id === env().userId) ?? folders.find((f) => f.is_main);
+  if (!home) return { error: 'Your notes are still loading. Try again in a moment.', id: null };
+  // a note called the word; if that name is taken, "christmas 2", "christmas 3"…
+  let title = q.slice(0, 60);
+  for (let i = 2; noteTitleProblem(title, home.id, folders, notes); i++) title = `${q.slice(0, 55)} ${i}`;
+  const made = newNoteOps(env(), home.id, title);
+  for (const o of made.ops) if (o.t === 'notes' && o.op === 'insert') Object.assign(o.row, { search_query: q, search_hidden: [] });
+  await run(made.ops);
+  return { error: null, id: made.noteId };
+}
+
+/** Takes a message out of a gathering note (or puts it back); the message itself stays put. */
+export async function setGathered(noteId: string, entryId: string, show: boolean) {
+  const n = await db.notes.get(noteId);
+  if (!n) return;
+  const hidden = new Set(n.search_hidden ?? []);
+  if (show) hidden.delete(entryId);
+  else hidden.add(entryId);
+  await run([{ t: 'notes', op: 'update', row: { id: noteId, search_hidden: [...hidden] } }]);
+}
+
+/** Stops gathering (the note keeps what was typed in it). */
+export async function stopGathering(noteId: string) {
+  await run([{ t: 'notes', op: 'update', row: { id: noteId, search_query: null, search_hidden: [] } }]);
+}
+
 export async function createWhiteboard(folderId: string, title: string) {
   const { folders, notes } = await own();
   title = title.trim();

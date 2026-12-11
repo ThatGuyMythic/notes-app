@@ -18,9 +18,9 @@ interface Step {
 
 const STEPS: Step[] = [
   { route: 'home', title: 'Welcome to Kitt', text: 'Kitt is a chat that keeps your notes. Here’s a quick look around: it takes about a minute.' },
-  { route: 'home', target: '[data-tour="composer"]', title: 'Write anything', text: 'Type here and send. It’s saved in your main folder, right away, even offline.' },
+  { route: 'home', target: '[data-tour="composer"]', title: 'Jot it down', text: 'Type here and send. That’s the main way to use Kitt: just jot things down. It’s saved in your main folder, right away, even offline.' },
   { route: 'home', target: '[data-tour="create"]', title: 'Make things with +', text: 'Tap + to make a folder, a note, a checklist, a date or reminder, a whiteboard, or to add photos and videos.' },
-  { route: 'home', target: '.search-bar', title: 'Search', text: 'Find any word in your notes, lists and whiteboards. Pin a search to keep it at the top.' },
+  { route: 'home', target: '.search-bar', title: 'Look it up later', text: 'Search any word. Then tap Make a note: every chat with that word is gathered into one note, and new ones join by themselves. Take out what you don’t need, and add more details in its chat.' },
   { route: 'folders', target: '[data-tour="new-folder"]', title: 'Folders', text: 'Tap New folder to make one, and a folder to open it. Inside, New note makes a note.' },
   { route: 'folders', target: '.folder-grid', title: 'Hold for options', text: 'Hold a folder, note, message or event for its options: rename, move, share, color, delete and more. On a computer, right-click instead, and click and hold to drag things into your own order.' },
   { route: 'calendar', target: '[data-tour="new-event"]', title: 'Calendar and reminders', text: 'Pick a day and tap New event. Events can repeat and remind you. Hold one to edit it or add it to other days.' },

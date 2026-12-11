@@ -7,7 +7,7 @@ import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
-  deleteVersion, exportZip, media, newVersion, pinFolder, pinSearch, renameFolder, renameNote, savePrefs, setFolderLook, setNoteColor, setNotePinned, sync, toast, unpin,
+  deleteVersion, exportZip, media, newVersion, makeGatheringNote, pinFolder, pinSearch, stopGathering, renameFolder, renameNote, savePrefs, setFolderLook, setNoteColor, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
 import { searchLinks, search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
@@ -143,6 +143,15 @@ function useNoteMenu() {
     const done = (err: string | null) => err && toast(err);
     ui.actions(n.title ?? 'central', [
       ...extra,
+      ...(n.search_query
+        ? [{
+            label: 'Stop gathering',
+            hint: `Chats with “${n.search_query}” stop showing here; what you typed in it stays`,
+            run: async () => {
+              if (await ui.confirm(`Stop gathering “${n.search_query}”? The gathered chats leave this note (they stay where they were written).`, 'Stop')) await stopGathering(n.id);
+            },
+          }]
+        : []),
       {
         label: 'Rename',
         run: async () => {
@@ -494,7 +503,8 @@ function FirstSync() {
 function HomeHelp() {
   return (
     <div className="help">
-      <p><b>Write anything below and send it.</b> It’s saved in your main folder.</p>
+      <p><b>Jot anything down below and send it.</b> It’s saved in your main folder.</p>
+      <p>Later, <b>search</b> a word and tap <b>Make a note</b>: every chat with that word is gathered in one place, and new ones join by themselves.</p>
       <p>Tap <b>+</b> to make a folder, a note, a checklist, a date or reminder, a whiteboard, or to add photos.</p>
       <p>Folders, Calendar, Links and Friends are along the bottom (on a computer, down the side).</p>
       <p><b>Hold</b> anything (a message, folder, note or event) for more options. On a computer, right-click it; click and hold to drag folders and pins into your own order.</p>
@@ -549,8 +559,33 @@ function SearchPanel({ term, folders }: { term: string; folders: Folder[] }) {
   const open = (n: Note, version?: string | null) =>
     n.is_central ? ui.push({ name: 'folder', id: n.folder_id, mode: 'chat' }) : ui.push({ name: 'note', id: n.id, version: version ?? undefined });
 
+  const t = term.trim();
+  const gatherNote = useLiveQuery(async () => (await db.notes.toArray()).find((n) => n.search_query?.toLowerCase() === t.toLowerCase()) ?? null, [t]);
+  const count = (groups ?? []).reduce((n, g) => n + g.hits.reduce((m, h) => m + h.matches, 0), 0);
   return (
     <div className="search-panel">
+      {t && (
+        <div className="gather-card" data-tour="gather">
+          <div>
+            <b>{gatherNote ? `“${t}” has its own note` : `Make a note of “${t}”`}</b>
+            <span>
+              {gatherNote
+                ? 'Every chat with the word is gathered there, and new ones join by themselves.'
+                : 'Gathers every chat with this word (new ones join by themselves). Take out what you don’t need, and add details in its chat.'}
+            </span>
+          </div>
+          <button
+            className="btn primary small"
+            onClick={async () => {
+              const r = await makeGatheringNote(t);
+              if (r.error) return toast(r.error);
+              ui.push({ name: 'note', id: r.id! });
+            }}
+          >
+            {gatherNote ? 'Open' : `Make a note${count ? ` (${count})` : ''}`}
+          </button>
+        </div>
+      )}
       <div className="filters">
         <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value as SearchType })} aria-label="Type">
           <option value="all">Everything</option>

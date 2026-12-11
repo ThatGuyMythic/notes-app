@@ -48,6 +48,10 @@ export interface Note {
   pinned: boolean;
   /** Sticky color chosen by the user (null = automatic). */
   color?: string | null;
+  /** A gathering note: every message anywhere with this word shows in it (kept up to date). */
+  search_query?: string | null;
+  /** Messages taken out of a gathering note (they stay where they were written). */
+  search_hidden?: string[];
   created_at: string;
   updated_at: string;
 }

@@ -1,8 +1,10 @@
 import { playSound } from '../lib/sounds';
+import { folderPath } from '../shared/resolver';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   currentUser, deleteDate, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
+  setGathered,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
@@ -35,7 +37,9 @@ export interface ChatProps {
   header?: React.ReactNode;
 }
 
-type Item = { kind: 'entry'; at: string; entry: Entry } | { kind: 'reply'; at: string; reply: Reply };
+type Item = { kind: 'entry'; at: string; entry: Entry; from?: Source } | { kind: 'reply'; at: string; reply: Reply };
+/** Where a gathered message was written. */
+type Source = { label: string; folderId: string; noteId: string; central: boolean };
 
 export function Chat(p: ChatProps) {
   const ui = useUi();
@@ -126,11 +130,37 @@ export function Chat(p: ChatProps) {
         items = await db.entry_items.where('entry_id').anyOf(entries.map((e) => e.id)).toArray();
       }
     }
+    // a gathering note: every message elsewhere with its word (in the current version of its note)
+    const note = p.noteId ? await db.notes.get(p.noteId) : undefined;
+    const gathered: Entry[] = [];
+    const hidden: Entry[] = [];
+    const sources = new Map<string, Source>();
+    const q = note?.search_query?.trim().toLowerCase();
+    if (q && note) {
+      const [allVersions, allNotes, allEntries, allItems] = await Promise.all([db.note_versions.toArray(), db.notes.toArray(), db.entries.toArray(), db.entry_items.toArray()]);
+      const current = new Map(allVersions.filter((v) => v.is_current && v.note_id !== note.id).map((v) => [v.id, v.note_id]));
+      const noteById = new Map(allNotes.map((n) => [n.id, n]));
+      const itemHit = new Set(allItems.filter((i) => i.text.toLowerCase().includes(q)).map((i) => i.entry_id));
+      const off = new Set(note.search_hidden ?? []);
+      for (const e of allEntries) {
+        const nid = current.get(e.version_id);
+        if (!nid) continue;
+        if (!plainText(e.body, false).toLowerCase().includes(q) && !itemHit.has(e.id)) continue;
+        const src = noteById.get(nid);
+        if (!src) continue;
+        const folder = p.folders.find((f) => f.id === src.folder_id);
+        const where = folder ? folderPath(folder.id, p.folders).join(' › ') : 'a folder';
+        sources.set(e.id, { label: src.is_central ? where : `${where} › ${src.title}`, folderId: src.folder_id, noteId: src.id, central: src.is_central });
+        (off.has(e.id) ? hidden : gathered).push(e);
+      }
+      if (gathered.length) items = items.concat(allItems.filter((i) => gathered.some((g) => g.id === i.entry_id)));
+    }
+    const shownIds = [...entries, ...gathered];
     const replies = await db.replies.where('thread').equals(p.thread).toArray();
-    const mediaRows = await db.media.where('entry_id').anyOf(entries.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
-    const dates = entries.length ? await db.note_dates.where('entry_id').anyOf(entries.map((e) => e.id)).toArray() : [];
-    return { entries, items, replies, mediaRows, dates };
-  }, [p.noteId, p.versionId, p.thread]);
+    const mediaRows = await db.media.where('entry_id').anyOf(shownIds.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
+    const dates = shownIds.length ? await db.note_dates.where('entry_id').anyOf(shownIds.map((e) => e.id)).toArray() : [];
+    return { entries, items, replies, mediaRows, dates, gathered, hidden, sources, query: note?.search_query ?? null };
+  }, [p.noteId, p.versionId, p.thread, p.folders]);
 
   // bubbles only redraw when their own content changes; their buttons call the latest handlers
   const latest = useRef({ hold: (_e: Entry) => {}, toggle: (_id: string) => {}, done: (_e: Entry, _t: string | null) => {} });
@@ -148,6 +178,7 @@ export function Chat(p: ChatProps) {
 
   const list: Item[] = [
     ...(data?.entries ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e })),
+    ...(data?.gathered ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e, from: data!.sources.get(e.id) })),
     ...(data?.replies ?? []).map((r): Item => ({ kind: 'reply', at: r.created_at, reply: r })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
@@ -180,7 +211,10 @@ export function Chat(p: ChatProps) {
     );
     if (plan.ok) playSound('send');
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
-    if (plan.navigate && plan.open) {
+    // jotting from home stays home (it already shows the home folder's chat, with search);
+    // a message whose first line names another folder or note still goes there
+    const stayHome = p.mode === 'home' && plan.open && !plan.open.noteId && plan.open.folderId === p.folderId;
+    if (plan.navigate && plan.open && !stayHome) {
       if (plan.open.noteId) ui.push({ name: 'note', id: plan.open.noteId });
       else ui.push({ name: 'folder', id: plan.open.folderId, mode: 'chat' });
     }
@@ -194,6 +228,25 @@ export function Chat(p: ChatProps) {
 
   async function report(err: string | null) {
     if (err) toast(err);
+  }
+
+  function openSource(src: Source) {
+    ui.push(src.central ? { name: 'folder', id: src.folderId, mode: 'chat' } : { name: 'note', id: src.noteId });
+  }
+  /** A message gathered by the word: take it out of this note, or go to where it was written. */
+  function gatheredMenu(e: Entry, src: Source) {
+    ui.actions(plainText(e.body).slice(0, 60) || 'Message', [
+      { label: 'Remove from this note', hint: 'It stays where it was written', run: () => void setGathered(p.noteId!, e.id, false) },
+      { label: 'Open where it was written', hint: src.label, run: () => openSource(src) },
+      { label: 'Copy text', run: () => void navigator.clipboard?.writeText(plainText(e.body, false)).then(() => toast('Copied.')) },
+    ]);
+  }
+  function showRemoved() {
+    const rows = data?.hidden ?? [];
+    ui.actions(
+      rows.length ? 'Taken out of this note' : 'Nothing taken out',
+      rows.map((e) => ({ label: plainText(e.body, false).slice(0, 70) || 'Message', hint: `Put back · ${data?.sources.get(e.id)?.label ?? ''}`, run: () => void setGathered(p.noteId!, e.id, true) })),
+    );
   }
 
   function bubbleMenu(e: Entry) {
@@ -240,6 +293,15 @@ export function Chat(p: ChatProps) {
         }}
       >
         {p.header}
+        {data?.query && (
+          <div className="gather-bar" role="status">
+            <Icon name="search" size={15} />
+            <span>
+              Gathering every chat with <b>“{data.query}”</b> · {data.gathered.length}
+            </span>
+            {data.hidden.length > 0 && <button className="link-btn" onClick={showRemoved}>{data.hidden.length} taken out</button>}
+          </div>
+        )}
         <div className="spacer" />
         {data && list.length === 0 && p.empty}
         {list.map((it, i) =>
@@ -257,7 +319,9 @@ export function Chat(p: ChatProps) {
               dates={datesOf(it.entry.id)}
               selected={mergeId === it.entry.id}
               editing={editing === it.entry.id}
-              onHold={() => latest.current.hold(it.entry)}
+              onHold={() => (it.from ? gatheredMenu(it.entry, it.from) : latest.current.hold(it.entry))}
+              source={it.from?.label}
+              onSource={it.from ? () => openSource(it.from!) : undefined}
               onToggle={(id) => latest.current.toggle(id)}
               onDoneEditing={(text) => latest.current.done(it.entry, text)}
             />
@@ -318,6 +382,9 @@ interface BubbleProps {
   onHold(): void;
   onToggle(itemId: string): void;
   onDoneEditing(text: string | null): void;
+  /** A gathered message: where it was written (tap to go there). */
+  source?: string;
+  onSource?: () => void;
 }
 
 const rowsSig = (rows: { id: string; updated_at?: string; status?: string }[]) => rows.map((r) => `${r.id}:${r.updated_at ?? ''}:${r.status ?? ''}`).join(',');
@@ -325,9 +392,9 @@ const Bubble = memo(BubbleView, (a, b) =>
   a.entry.id === b.entry.id && a.entry.body === b.entry.body && a.entry.side === b.entry.side && a.entry.type === b.entry.type &&
   a.entry.updated_at === b.entry.updated_at && a.entry.edited_at === b.entry.edited_at &&
   a.author?.name === b.author?.name && a.selected === b.selected && a.editing === b.editing &&
-  rowsSig(a.items) === rowsSig(b.items) && rowsSig(a.media) === rowsSig(b.media) && rowsSig(a.dates) === rowsSig(b.dates));
+  rowsSig(a.items) === rowsSig(b.items) && rowsSig(a.media) === rowsSig(b.media) && rowsSig(a.dates) === rowsSig(b.dates) && a.source === b.source);
 
-function BubbleView({ entry, author, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing }: BubbleProps) {
+function BubbleView({ entry, author, items, media: mediaRows, dates, selected, editing, onHold, onToggle, onDoneEditing, source, onSource }: BubbleProps) {
   const hold = useHold(onHold);
   const ui = useUi();
   // links show as "#work" while editing and go back to links on save
@@ -412,6 +479,11 @@ function BubbleView({ entry, author, items, media: mediaRows, dates, selected, e
           </div>
         )}
       </div>
+      {source && (
+        <button className="bubble-source" onClick={onSource} title="Open where it was written">
+          from {source}
+        </button>
+      )}
     </div>
   );
 }
