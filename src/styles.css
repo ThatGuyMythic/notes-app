@@ -536,7 +536,7 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .pad { padding: 12px; }
 label.setting-row { display: block; padding: 6px 0; }
 [data-kb] .composer-wrap { padding-bottom: 8px; }
-.auth-logo { display: block; margin: 0 auto 6px; border-radius: 22px; box-shadow: 0 10px 30px rgb(61 139 214 / 0.35); }
+.auth-logo { display: block; margin: 0 auto 6px; border-radius: 22px; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 8px 24px rgb(0 0 0 / 0.14); }
 .sidebar-title { display: flex; align-items: center; gap: 10px; }
 .sidebar-title img { border-radius: 8px; }
 
