@@ -49,7 +49,7 @@ with sync_playwright() as p:
         print(name,'dec 22:', [t.split('\n')[0] for t in page.locator('.cal-item').all_inner_texts()])
         print(name,'server dates:', psql("select count(*) from public.note_dates"), '| folders:', psql("select string_agg(name, ',' order by name) from public.folders"))
         # search finds link text
-        page.get_by_role('button', name='Open menu').click(); page.locator('.nav-menu button', has_text='Chat').first.click(); page.wait_for_timeout(500)
+        page.screenshot(path=f'/tmp/s5dbg_{name}.png'); (page.locator('.sidebar button', has_text='Chat').first.click() if page.locator('.sidebar').first.is_visible() else (page.get_by_role('button', name='Open menu').click(), page.locator('.nav-menu button', has_text='Chat').first.click())); page.wait_for_timeout(500)
         page.locator('input[placeholder="Search notes"]').fill('packing'); page.wait_for_timeout(700)
         print(name,'search:', [t.replace('\n',' | ')[:80] for t in page.locator('.result').all_inner_texts()])
         print(name,'errors:', errs)

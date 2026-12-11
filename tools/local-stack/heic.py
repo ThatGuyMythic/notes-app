@@ -15,13 +15,13 @@ with sync_playwright() as p:
     page.locator('input[type=file]').set_input_files(['/tmp/stack/fixtures/phone.heic'])
     t=time.time(); page.locator('.composer textarea').press('Enter')
     for i in range(240):
-        r=psql("select status||' '||display_bytes from media")
+        r=psql("select status||' '||display_bytes from (select * from media order by created_at desc limit 1) newest")
         j=page.evaluate("new Promise(r=>{const q=indexedDB.open('notes-app');q.onsuccess=()=>{const t=q.result.transaction('media_jobs').objectStore('media_jobs').getAll();t.onsuccess=()=>r(JSON.stringify(t.result))}})")
         if r.startswith('ready'): break
         if i%15==0: print(round(time.time()-t), r, j[:200])
         time.sleep(1)
     print('done after', round(time.time()-t,1), r)
-    print('row:', psql("select mime||' '||width||'x'||height||' '||array_to_string(array(select jsonb_object_keys(display) order by 1),'/') from media"))
+    print('row:', psql("select mime||' '||width||'x'||height||' '||array_to_string(array(select jsonb_object_keys(display) order by 1),'/') from (select * from media order by created_at desc limit 1) newest"))
     page.wait_for_timeout(1500); page.screenshot(path='/tmp/stack/shots/heic.png')
     print('img shown:', page.evaluate("[...document.querySelectorAll('.media-tile img')].filter(i=>i.naturalWidth>0).length"))
     b.close()

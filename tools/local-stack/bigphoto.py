@@ -15,7 +15,7 @@ with sync_playwright() as p:
     page.locator('input[type=file]').set_input_files(['/tmp/stack/fixtures/big.jpg'])
     t=time.time(); page.locator('.composer textarea').press('Enter')
     for i in range(240):
-        r=psql("select status||' '||display_bytes from media")
+        r=psql("select status||' '||display_bytes from (select * from media order by created_at desc limit 1) newest")
         j=page.evaluate("new Promise(r=>{const q=indexedDB.open('notes-app');q.onsuccess=()=>{const t=q.result.transaction('media_jobs').objectStore('media_jobs').getAll();t.onsuccess=()=>r(JSON.stringify(t.result))}})")
         if r.startswith('ready'): break
         if i%15==0: print(round(time.time()-t), r, j[:200])

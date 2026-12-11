@@ -51,7 +51,7 @@ with sync_playwright() as p:
     p2.screenshot(path='/tmp/stack/shots/m5-device2.png')
     # offline on device 2: still visible after reload (cached)
     ctx2.set_offline(True); p2.reload(); p2.wait_for_timeout(2500)
-    if p2.get_by_role('tab', name='Chat').count(): pass
+    p2.screenshot(path='/tmp/m_off.png'); b2=p2.locator('.composer textarea'); b2.fill('beach'); b2.press('Enter'); p2.wait_for_timeout(2500)  # reopens at home: go back to the folder
     loaded_off=p2.evaluate("[...document.querySelectorAll('.media-tile img')].filter(i=>i.complete&&i.naturalWidth>0).length")
     print('device2 offline images shown:', loaded_off)
     ctx2.set_offline(False)

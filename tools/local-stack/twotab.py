@@ -16,5 +16,5 @@ with sync_playwright() as p:
     a.wait_for_timeout(2500)
     print('requests after one message (both tabs open):', len(reqs), sorted(set(x[1].split('?')[0] for x in reqs)))
     bpage.evaluate("document.activeElement.blur()"); bpage.get_by_role('button', name='Open menu').click(); bpage.locator('.nav-menu button', has_text='Folders').click()
-    bpage.wait_for_timeout(500); print('tab B sees folders:', bpage.locator('.row-title').all_inner_texts())
+    bpage.wait_for_timeout(500); print('tab B sees folders:', bpage.locator('.folder-grid').first.inner_text().replace(chr(10), ', '))
     b.close()

@@ -38,13 +38,14 @@ with sync_playwright() as p:
     send('#ideas')
     send('#work\nkickoff on monday')
     send('work *plan\nstep one: outline')
-    send('groceries\nmilk')           # not a name -> goes to main, main opens
+    send('groceries\nmilk')           # not a name -> saved to main; home stays put (Dec 11 change)
     page.wait_for_timeout(300)
-    assert page.locator('.top h1').inner_text() == 'main'
-    page.get_by_role('button', name='Back').click()
-    page.wait_for_timeout(300)
-    send('ideas\nbuild a notes app')  # switches to ideas
+    assert page.locator('input[placeholder="Search notes"]').count() == 1, 'home should stay'
+    send('ideas\nbuild a notes app')  # saved into ideas; home still stays
     page.wait_for_timeout(400)
+    assert page.locator('input[placeholder="Search notes"]').count() == 1, 'home should stay'
+    send('ideas')                      # just the name: opens it
+    page.wait_for_timeout(600)
     page.screenshot(path='/tmp/stack/shots/02-after-switch.png')
     # we are now in folder "ideas"
     assert page.locator('.top h1').inner_text() == 'ideas', page.locator('.top h1').inner_text()
@@ -106,7 +107,7 @@ with sync_playwright() as p:
     page.locator('.nav-menu button', has_text='Folders').click()
     page.wait_for_timeout(400)
     page.screenshot(path='/tmp/stack/shots/07-folders.png')
-    page.locator('.row', has_text='work').first.click()
+    page.locator('.folder-grid >> text=work').first.click()
     page.wait_for_timeout(300)
     page.get_by_role('tab', name='Notes').click()
     for t in ['budget', 'ideas list', 'travel', 'recipes', 'books to read', 'gym']:
@@ -145,10 +146,7 @@ with sync_playwright() as p:
     page.evaluate("window.dispatchEvent(new Event('offline'))")
     send('main\nwritten offline')
     page.wait_for_timeout(500)
-    page.reload()
-    page.wait_for_selector('.top h1', timeout=15000)
-    if page.get_by_role('tab', name='Chat').count():
-        page.get_by_role('tab', name='Chat').click()
+    page.reload()  # reopens at home, which shows main's chat
     page.wait_for_selector('.composer textarea', timeout=15000)
     page.wait_for_timeout(800)
     page.screenshot(path='/tmp/stack/shots/11-offline-reload.png')
@@ -177,7 +175,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(500)
     page.screenshot(path='/tmp/stack/shots/13-settings-dark.png')
     menu(page, 'Folders')
-    page.locator('.row', has_text='work').first.click()
+    page.locator('.folder-grid >> text=work').first.click()
     page.wait_for_timeout(600)
     page.screenshot(path='/tmp/stack/shots/14-dark-folder.png')
     b.close()

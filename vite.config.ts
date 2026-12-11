@@ -17,7 +17,8 @@ function withoutWhiteboardChunks<T extends { url: string }>(entries: T[]): { man
   } catch {
     return { manifest: entries, warnings: [] };
   }
-  const isBoard = (k: string) => m[k].file.includes('excalidraw-');
+  // the whiteboard editor and the drawing library: everything reached only through them
+  const isBoard = (k: string) => k === 'src/ui/WhiteboardEditor.tsx' || k.includes('node_modules/@excalidraw/excalidraw/');
   const walk = (starts: string[], skipBoard: boolean) => {
     const seen = new Set<string>();
     const stack = [...starts];
@@ -42,8 +43,9 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       output: {
-        // keep the big whiteboard editor in its own file
-        manualChunks: (id) => (id.includes('@excalidraw') ? 'excalidraw' : undefined),
+        // no hand-made split: the whiteboard editor is already loaded only when a board opens
+        // (a hand-made "excalidraw" file used to swallow React too, and as that file is left out
+        // of the offline download, Kitt couldn't open offline)
       },
     },
   },
