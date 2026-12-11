@@ -1,16 +1,11 @@
 # Kitt — chat-style personal notes app
 
-Stages 1–8 of 10: accounts, row-level security, nested folders, notes, central notes,
-bubbles, checklists, the home chat and composer, hold menus, side flip,
-offline-first storage with a sync queue, offline search, basic theming (1);
-photos and videos (2); pins, undo, export and backups (3); note versions (4);
-dates, calendar, inline links, reminders and web push (5); whiteboards and the Links tab (6);
-friends and shared folders (7); quick capture, link previews and install polish (8).
+Live at https://kittnotes.app. Stages 1–9 are done (stage 9, the final check, is in progress
+with the owner). Stage 10, the texting number, and screenshot/video transcripts are still to come.
 
-Stage plan: 5 inline links, calendar, reminders and push · 6 whiteboards and Links tab ·
-7 friends and shared folders · 8 quick capture, link previews, install polish · 9 final
-check: a checklist of everything to test, plus any visual changes (added by the owner) · 10
-texting number (moved last by the owner).
+**Reviewing or taking over the code?** Start with [docs/HANDOFF.md](docs/HANDOFF.md)
+(how it's built, run and deployed, and where secrets live) and
+[docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) (scope and known issues).
 
 The spec lives with the owner; this repo follows its stage plan.
 
