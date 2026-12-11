@@ -9,6 +9,8 @@
     "not_found_handling": "single-page-application"
   },
   // the app's address (bought on Cloudflare); www just sends people to the main address
+  // keep the old notes-app…workers.dev address answering too (it hands people over to the new one)
+  "workers_dev": true,
   "routes": [
     { "pattern": "kittnotes.app", "custom_domain": true },
     { "pattern": "www.kittnotes.app", "custom_domain": true }
