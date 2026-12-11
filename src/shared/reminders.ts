@@ -6,14 +6,14 @@ import { plainText } from './links';
 
 export interface NotifyPrefs extends ReminderPrefs {
   timezone: string;
-  types: { reminder: boolean; invite: boolean; friend: boolean };
+  types: { reminder: boolean; invite: boolean; friend: boolean; message: boolean };
   quiet: { on: boolean; start: string; end: string };
 }
 
 export const DEFAULT_NOTIFY: Omit<NotifyPrefs, 'timezone'> = {
   defaultTime: '09:00',
   defaultOffset: 0,
-  types: { reminder: true, invite: true, friend: true },
+  types: { reminder: true, invite: true, friend: true, message: true },
   quiet: { on: false, start: '22:00', end: '07:00' },
 };
 

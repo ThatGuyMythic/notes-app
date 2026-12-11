@@ -432,7 +432,6 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 /* pinned chips */
 .pin-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 6px; flex: none; touch-action: pan-x; }
 .pin-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 13.5px; white-space: nowrap; flex: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform 0.2s, box-shadow 0.2s; }
-.pin-chip.lifted { transform: scale(1.08); box-shadow: 0 6px 16px rgb(0 0 0 / 0.18); z-index: 2; }
 .pin-dot { width: 9px; height: 9px; border-radius: 50%; }
 .pin-search { color: var(--muted); font-size: 15px; line-height: 1; }
 .pin-count { background: var(--accent-soft); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 600; min-width: 20px; text-align: center; }
@@ -819,6 +818,45 @@ label.setting-row { display: block; padding: 6px 0; }
 .tour-banner > div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 /* computer: click and hold, then drag, to reorder */
 .folder-grid.dragging, .subfolder-row:has(.lifted) { cursor: grabbing; user-select: none; }
-.folder-tile.lifted { transform: scale(1.08); opacity: 0.85; filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.22)); z-index: 2; }
-.subfolder-chip.lifted { transform: scale(1.06); box-shadow: 0 6px 16px rgb(0 0 0 / 0.18); z-index: 2; }
+/* the item being moved leaves a dashed gap; a copy follows the pointer (like stickies) */
+.folder-tile.lifted, .subfolder-chip.lifted, .pin-chip.lifted { opacity: 0.3; transform: none; box-shadow: none; outline: 2px dashed var(--muted); outline-offset: 2px; border-radius: 12px; }
+.drag-float { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; }
+.drag-float > * { width: 100%; height: 100%; transform: rotate(-3deg) scale(1.08); box-shadow: 0 18px 36px -8px rgb(0 0 0 / 0.4); border-radius: 14px; background: var(--surface); animation: none; }
+.drag-float > .folder-tile { background: color-mix(in srgb, var(--surface) 92%, transparent); }
 .folder-grid.dragging .folder-tile:not(.lifted) { transition: transform 0.2s; }
+/* phone: the chat gets the room. The usual "Adding to…" line is hidden; while typing,
+   everything above the chat folds away and comes back when the keyboard closes. */
+@media (max-width: 699px) {
+  .mode-label:not(.special) { display: none; }
+  html[data-kb] .screen > .mode-switch,
+  html[data-kb] .sticky-strip,
+  html[data-kb] .version-bar:not(.old),
+  html[data-kb] .composer-tools,
+  html[data-kb] header.top .crumbs,
+  html[data-kb] .tour-banner,
+  html[data-kb] .install-banner { display: none !important; }
+  html[data-kb] .screen > header.top { padding-top: 2px; padding-bottom: 2px; min-height: 0; }
+  html[data-kb] .screen > header.top h1 { font-size: 16px; }
+}
+.folder-grid.dragging .folder-tile, .subfolder-row:has(.lifted) .subfolder-chip, .pin-row:has(.lifted) .pin-chip { animation: none !important; }
+/* a picture behind the chats; a layer of the background colour fades it so messages stay readable */
+html[data-chat-image] .chat { position: relative; }
+html[data-chat-image] .chat::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background-image: linear-gradient(color-mix(in srgb, var(--bg) var(--chat-fade), transparent), color-mix(in srgb, var(--bg) var(--chat-fade), transparent)), var(--chat-image);
+  background-size: cover; background-position: center;
+}
+html[data-chat-image] .chat > * { position: relative; z-index: 1; }
+html[data-chat-image] .bubble { box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+/* the typing box never drops below 16px (phones zoom in on smaller ones) */
+.composer textarea { font-size: max(16px, 1rem); }
+/* Settings: colour pickers and the picture */
+.color-pick { position: relative; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; border: 2px dashed var(--muted); display: inline-flex; align-items: center; justify-content: center; font-size: 18px; color: var(--muted); cursor: pointer; }
+.color-pick.on { border-style: solid; border-color: var(--text); }
+.color-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.bg-image-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bg-thumb { width: 64px; height: 64px; border-radius: 12px; background-size: cover; background-position: center; border: 1px solid var(--line); }
+.range-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.range-row input { flex: 1; }
+.sound-row { display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 26px; font-size: 14px; }
+.sound-row > span { min-width: 76px; }

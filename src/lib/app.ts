@@ -13,11 +13,17 @@ import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
 import type { LinkDraft } from '../shared/links';
 import { addDays, daysBetween, type DateValue } from '../shared/dates';
+import { playSound } from './sounds';
 import { newWhiteboardOps, queueWhiteboardSave } from './whiteboards';
 import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
 
 export const sync = new SyncEngine(db, backend);
+// someone else's new message arrived while the app is open: the "received" sound
+sync.onNewEntries = (rows) => {
+  const me = currentUser();
+  if (me && rows.some((r) => r.author_id !== me)) playSound('receive');
+};
 export const media = new MediaEngine(db, sync);
 
 let userId: string | null = null;

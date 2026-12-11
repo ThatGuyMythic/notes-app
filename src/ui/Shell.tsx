@@ -13,6 +13,7 @@ import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from
 import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
 import { TourOverlay } from './Tour';
+import { setSoundPrefs } from '../lib/sounds';
 
 const BASES = {
   gray: { light: ['#f2f3f5', '#ffffff', '#e6e8eb', '#1d2127', '#6b7280'], dark: ['#15171a', '#1f2226', '#2a2e33', '#eceef1', '#9aa1ab'] },
@@ -32,17 +33,28 @@ function useTheme() {
   }, []);
   const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && systemDark);
   useEffect(() => {
-    const [bg, surface, line, text, muted] = BASES[prefs.base][dark ? 'dark' : 'light'];
+    const base = BASES[prefs.base][dark ? 'dark' : 'light'];
+    const [text, muted] = [base[3], base[4]];
+    // any colour as the background: panels and lines are mixed from it
+    const c = prefs.bgColor;
+    const bg = c ?? base[0];
+    const surface = c ? `color-mix(in srgb, ${c} 30%, ${dark ? '#1f2226' : '#ffffff'})` : base[1];
+    const line = c ? `color-mix(in srgb, ${c} 55%, ${dark ? '#40454c' : '#cfd3d8'})` : base[2];
     const r = document.documentElement.style;
     r.setProperty('--bg', bg);
     r.setProperty('--surface', surface);
     r.setProperty('--line', line);
+    r.fontSize = { small: '14px', normal: '16px', large: '18px', xl: '20px' }[prefs.textSize] ?? '16px';
+    r.setProperty('--chat-image', prefs.bgImage ? `url("${prefs.bgImage}")` : 'none');
+    r.setProperty('--chat-fade', `${Math.min(90, Math.max(0, prefs.bgFade ?? 35))}%`);
+    document.documentElement.toggleAttribute('data-chat-image', !!prefs.bgImage);
     r.setProperty('--text', text);
     r.setProperty('--muted', muted);
     r.setProperty('--accent', prefs.accent);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
-  }, [prefs.base, prefs.accent, dark]);
+  }, [prefs.base, prefs.accent, prefs.bgColor, prefs.textSize, prefs.bgImage, prefs.bgFade, dark]);
+  useEffect(() => setSoundPrefs(prefs.sounds), [prefs.sounds]);
 }
 
 /** Keeps the device's time zone in settings (for reminders) and its push subscription fresh. */

@@ -1,3 +1,4 @@
+import { DEFAULT_SOUNDS, previewSound, SOUND_CHOICES, type SoundName, type SoundPrefs } from '../lib/sounds';
 import { useMouseReorder, withOrder } from './reorder';
 import { TourBanner, TutorialSection } from './Tour';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -10,7 +11,7 @@ import {
 import { db, requestPersistence } from '../lib/db';
 import { searchLinks, search, type SearchFilters, type SearchGroup, type SearchType } from '../lib/search';
 import { folderPath, versionPosition } from '../shared/resolver';
-import type { Folder, Note, SavedLink } from '../shared/types';
+import type { Folder, Note, SavedLink, Prefs } from '../shared/types';
 import type { ViewFolder } from '../lib/folders';
 import { MembersSheet, ShareSheet } from './Friends';
 import { canInstall, install, isInstalled, isIphone, subscribeInstall } from '../lib/install';
@@ -982,6 +983,146 @@ function Backlinks({ noteId, folders }: { noteId: string; folders: Folder[] }) {
 
 const ACCENTS = ['#5aa9e6', '#4f8ef7', '#3bb39e', '#8f7ae6', '#e07aa3', '#e59a4f'];
 
+function SoundsSection() {
+  const prefs = usePrefs();
+  const snd = { ...DEFAULT_SOUNDS, ...(prefs.sounds ?? {}) };
+  const set = (patch: Partial<SoundPrefs>) => void savePrefs({ sounds: { ...(prefs.sounds ?? {}), ...patch } });
+  const fileFor = useRef<'send' | 'receive'>('send');
+  const input = useRef<HTMLInputElement>(null);
+  const row = (ev: 'send' | 'receive' | 'tap', label: string) => {
+    const value = snd[ev];
+    const file = ev === 'send' ? snd.customSend : ev === 'receive' ? snd.customReceive : null;
+    return (
+      <div className="sound-row">
+        <span>{label}</span>
+        <select
+          className="field-sm"
+          value={value}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === 'pick') {
+              fileFor.current = ev as 'send' | 'receive';
+              input.current?.click();
+              return;
+            }
+            set({ [ev]: v } as Partial<SoundPrefs>);
+            previewSound(v as SoundName, file);
+          }}
+        >
+          {SOUND_CHOICES[ev].map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          {ev !== 'tap' && file && <option value="custom">My sound</option>}
+          {ev !== 'tap' && <option value="pick">Choose my own sound…</option>}
+        </select>
+        <button className="icon-btn small" aria-label={`Play the ${label.toLowerCase()} sound`} onClick={() => previewSound(value as SoundName, file)}>▶</button>
+      </div>
+    );
+  };
+  return (
+    <section>
+      <h4>Sounds</h4>
+      <label className="toggle-row"><input type="checkbox" checked={snd.texting} onChange={(e) => set({ texting: e.target.checked })} /> Texting sounds (sending and receiving)</label>
+      {snd.texting && (
+        <>
+          {row('send', 'Sending')}
+          {row('receive', 'Receiving')}
+        </>
+      )}
+      <label className="toggle-row"><input type="checkbox" checked={snd.buttons} onChange={(e) => set({ buttons: e.target.checked })} /> Button sounds</label>
+      {snd.buttons && row('tap', 'Buttons')}
+      <div className="range-row">
+        <span>Volume</span>
+        <input type="range" min={0} max={100} step={5} value={snd.volume} aria-label="Sound volume" onChange={(e) => set({ volume: Number(e.target.value) })} onPointerUp={() => previewSound(snd.receive === 'custom' ? 'chime' : snd.receive, null, snd.volume)} />
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="audio/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          if (f.size > 300_000) return toast('Pick a shorter sound (under 300 KB, a second or two).');
+          const r = new FileReader();
+          r.onload = () => {
+            const url = String(r.result);
+            const ev = fileFor.current;
+            set(ev === 'send' ? { send: 'custom', customSend: url } : { receive: 'custom', customReceive: url });
+            previewSound('custom', url);
+          };
+          r.readAsDataURL(f);
+        }}
+      />
+      <p className="muted small">Notifications use your phone’s own notification sound; phones don’t let web apps pick it.</p>
+    </section>
+  );
+}
+
+/** Shrinks a photo to a small JPEG (about 100–300 KB) so it can be saved with your settings. */
+async function shrinkPicture(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => bad(new Error('That file isn’t a picture Kitt can read.'));
+      i.src = url;
+    });
+    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    for (const q of [0.72, 0.6, 0.45]) {
+      const d = c.toDataURL('image/jpeg', q);
+      if (d.length < 420_000) return d;
+    }
+    return c.toDataURL('image/jpeg', 0.35);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ChatPicture({ image, fade, set }: { image: string | null; fade: number; set: (p: Prefs) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <div className="bg-image-row">
+        {image && <span className="bg-thumb" style={{ backgroundImage: `url("${image}")` }} />}
+        <input
+          ref={input}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            setBusy(true);
+            try {
+              set({ bgImage: await shrinkPicture(f) });
+            } catch (err) {
+              toast(err instanceof Error ? err.message : 'That picture didn’t work.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+        <button className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Preparing…' : image ? 'Change picture' : 'Choose a picture'}</button>
+        {image && <button className="btn" onClick={() => set({ bgImage: null })}>Remove</button>}
+      </div>
+      {image && (
+        <div className="range-row">
+          <span>Fade</span>
+          <input type="range" min={0} max={90} step={5} value={fade} aria-label="How faded the picture is" onChange={(e) => set({ bgFade: Number(e.target.value) })} />
+          <span className="muted">{fade}%</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ChangePassword({ onDone }: { onDone(): void }) {
   const [pw, setPw] = useState('');
   const [again, setAgain] = useState('');
@@ -1061,18 +1202,37 @@ export function SettingsScreen() {
               <button key={t} className={prefs.theme === t ? 'on' : ''} onClick={() => set({ theme: t })}>{t[0].toUpperCase() + t.slice(1)}</button>
             ))}
           </div>
-          <label className="setting-label">Accent</label>
+          <label className="setting-label">Text size</label>
+          <div className="seg">
+            {([['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['xl', 'Extra large']] as const).map(([k, l]) => (
+              <button key={k} className={prefs.textSize === k ? 'on' : ''} onClick={() => set({ textSize: k })}>{l}</button>
+            ))}
+          </div>
+          <label className="setting-label">Highlight colour</label>
           <div className="swatches">
             {ACCENTS.map((c) => (
-              <button key={c} className={`swatch${prefs.accent === c ? ' on' : ''}`} style={{ background: c }} aria-label={`Accent ${c}`} onClick={() => set({ accent: c })} />
+              <button key={c} className={`swatch${prefs.accent === c ? ' on' : ''}`} style={{ background: c }} aria-label={`Highlight ${c}`} onClick={() => set({ accent: c })} />
             ))}
+            <label className={`color-pick${ACCENTS.includes(prefs.accent) ? '' : ' on'}`} style={ACCENTS.includes(prefs.accent) ? undefined : { background: prefs.accent }} title="Any colour">
+              {ACCENTS.includes(prefs.accent) && '+'}
+              <input type="color" aria-label="Any highlight colour" value={prefs.accent} onChange={(e) => set({ accent: e.target.value })} />
+            </label>
           </div>
-          <label className="setting-label">Base</label>
+          <label className="setting-label">Background</label>
           <div className="seg">
             {(['gray', 'slate', 'warm'] as const).map((b) => (
-              <button key={b} className={prefs.base === b ? 'on' : ''} onClick={() => set({ base: b })}>{b[0].toUpperCase() + b.slice(1)}</button>
+              <button key={b} className={prefs.base === b && !prefs.bgColor ? 'on' : ''} onClick={() => set({ base: b, bgColor: null })}>{b[0].toUpperCase() + b.slice(1)}</button>
             ))}
           </div>
+          <div className="swatches" style={{ marginTop: 8 }}>
+            <label className={`color-pick${prefs.bgColor ? ' on' : ''}`} style={prefs.bgColor ? { background: prefs.bgColor } : undefined} title="Any colour">
+              {!prefs.bgColor && '+'}
+              <input type="color" aria-label="Any background colour" value={prefs.bgColor ?? '#f2f3f5'} onChange={(e) => set({ bgColor: e.target.value })} />
+            </label>
+            <span className="muted small">{prefs.bgColor ? 'Your own colour' : 'Or pick any colour'}</span>
+          </div>
+          <label className="setting-label">Chat background picture</label>
+          <ChatPicture image={prefs.bgImage} fade={prefs.bgFade} set={set} />
         </section>
 
         <section>
@@ -1086,6 +1246,7 @@ export function SettingsScreen() {
           </select>
         </section>
 
+        <SoundsSection />
         <TutorialSection />
         <ShortcutsSection />
         <StorageSection />

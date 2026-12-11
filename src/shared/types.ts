@@ -162,6 +162,15 @@ export interface Prefs {
   pins?: Pin[];
   /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
   stickyOrder?: Record<string, string[]>;
+  /** In-app sounds (see src/lib/sounds.ts). */
+  sounds?: Partial<import('../lib/sounds').SoundPrefs>;
+  /** Reading text size. */
+  textSize?: 'small' | 'normal' | 'large' | 'xl';
+  /** Any background colour (replaces the base's background); null = the base's. */
+  bgColor?: string | null;
+  /** A picture behind the chats (a small JPEG data URL), and how much it's faded (0–90 %). */
+  bgImage?: string | null;
+  bgFade?: number;
   /** Folder order set by dragging on a computer: "top" or a parent folder's id -> folder ids. */
   folderOrder?: Record<string, string[]>;
   /** The first-time tutorial banner was started or closed. */

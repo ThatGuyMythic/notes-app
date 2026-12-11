@@ -9,6 +9,7 @@ export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
   uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {}, pins: [],
   notify: {}, timezone: '', tutorialSeen: false, folderOrder: {},
+  textSize: 'normal', bgColor: null, bgImage: null, bgFade: 35, sounds: {},
 };
 
 export function usePrefs(): Required<Prefs> {

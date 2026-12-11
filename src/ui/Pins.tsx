@@ -8,6 +8,7 @@ import { db } from '../lib/db';
 import { search } from '../lib/search';
 import type { Folder, Pin } from '../shared/types';
 import { armReleaseGuard, HOLD_MS, usePrefs } from './hooks';
+import { makeGhost } from './reorder';
 import { useUi } from './ui';
 
 const keyOf = (p: Pin) => (p.kind === 'search' ? `s:${p.term.toLowerCase()}` : `f:${p.id}`);
@@ -48,6 +49,7 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
   const counts = usePinCounts(pins);
   const [order, setOrder] = useState<string[] | null>(null); // while dragging
   const press = useRef<{ key: string; x: number; y: number; timer: ReturnType<typeof setTimeout>; held: boolean; moved: boolean } | null>(null);
+  const ghost = useRef<ReturnType<typeof makeGhost> | null>(null);
   const row = useRef<HTMLDivElement>(null);
 
   // once a chip is held, stop the row from scrolling so the finger can drag it
@@ -85,6 +87,7 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
   function down(e: React.PointerEvent, p: Pin) {
     if (e.button !== 0) return;
     const mouse = e.pointerType === 'mouse';
+    const chip = e.currentTarget as HTMLElement;
     const key = keyOf(p);
     const st = {
       key, x: e.clientX, y: e.clientY, held: false, moved: false,
@@ -94,6 +97,7 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
         if (mouse) {
           // a computer: click and hold picks the chip up to move it (right-click is the menu)
           st.moved = true;
+          ghost.current = makeGhost(chip, st.x, st.y);
           setOrder(pins.map(keyOf));
           return;
         }
@@ -120,8 +124,11 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
     if (!st.moved) {
       st.moved = true;
       ui.close();
+      const chip = document.querySelector<HTMLElement>(`[data-pin="${CSS.escape(st.key)}"]`);
+      if (chip) ghost.current = makeGhost(chip, e.clientX, e.clientY);
       setOrder(pins.map(keyOf));
     }
+    ghost.current?.move(e.clientX, e.clientY);
     const under = document
       .elementsFromPoint(e.clientX, e.clientY)
       .find((el) => (el as HTMLElement).dataset?.pin && (el as HTMLElement).dataset.pin !== st.key) as HTMLElement | undefined;
@@ -149,6 +156,8 @@ export function PinChips({ folders, onSearch }: { folders: Folder[]; onSearch(te
     finishDrag(st);
   }
   function finishDrag(st: { moved: boolean }) {
+    ghost.current?.remove();
+    ghost.current = null;
     if (st.moved) {
       setOrder((o) => {
         if (o) void reorderPins(o.map((k) => byKey.get(k)!).filter(Boolean));

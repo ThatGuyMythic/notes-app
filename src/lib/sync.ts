@@ -381,6 +381,14 @@ export class SyncEngine {
       return false;
     });
     if (changed.length) await (d as any)[t].bulkPut(changed);
+    // brand-new messages (not ones this device already had): someone else may have written
+    if (t === 'entries' && this.onNewEntries) {
+      const fresh = out.filter((r, i) => !have[i] && Date.now() - Date.parse(String(r.created_at)) < 5 * 60_000);
+      if (fresh.length) setTimeout(() => this.onNewEntries?.(fresh as { author_id: string }[]), 0);
+    }
   }
+
+  /** Called with messages that just arrived from the server (for the "received" sound). */
+  onNewEntries: ((rows: { author_id: string }[]) => void) | null = null;
 }
 

@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './ui/App';
 import './styles.css';
+import { installTapSounds } from './lib/sounds';
+
+installTapSounds();
 
 // A new version found while the app is just opening is applied at once;
 // one that arrives mid-use shows a "Refresh" banner (see Shell) instead.

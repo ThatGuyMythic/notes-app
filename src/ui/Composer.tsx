@@ -427,7 +427,7 @@ export function Composer(p: ComposerProps) {
           </button>
         )}
       </div>
-      <div className="mode-label">
+      <div className={`mode-label${label !== p.label || p.mergeLabel ? ' special' : ''}`}>
         <span>{label}</span>
         {p.mergeLabel && (
           <span className="merge-chip">

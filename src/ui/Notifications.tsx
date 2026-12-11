@@ -183,7 +183,7 @@ export function NotificationsScreen() {
               if (n.route && 'name' in n.route) ui.push(n.route as unknown as Route);
             }}
           >
-            <Icon name={n.kind === 'reminder' ? 'bell' : n.kind === 'invite' ? 'folder' : n.kind === 'friend' ? 'friends' : n.kind === 'deleted' ? 'trash' : 'note'} size={18} />
+            <Icon name={n.kind === 'reminder' ? 'bell' : n.kind === 'invite' ? 'folder' : n.kind === 'friend' ? 'friends' : n.kind === 'deleted' ? 'trash' : n.kind === 'message' ? 'chat' : 'note'} size={18} />
             <span className="notif-main">
               <span className="notif-title">{n.title}</span>
               {n.body && <span className="notif-body">{n.body}</span>}
@@ -301,6 +301,10 @@ export function NotificationSettings() {
       <label className="toggle-row">
         <input type="checkbox" checked={n.types.friend} onChange={(e) => save({ types: { ...n.types, friend: e.target.checked } })} />
         Friend requests
+      </label>
+      <label className="toggle-row">
+        <input type="checkbox" checked={n.types.message} onChange={(e) => save({ types: { ...n.types, message: e.target.checked } })} />
+        Messages from people in shared folders
       </label>
       <label className="toggle-row">
         <input type="checkbox" checked={n.quiet.on} onChange={(e) => save({ quiet: { ...n.quiet, on: e.target.checked } })} />

@@ -1,3 +1,4 @@
+import { playSound } from '../lib/sounds';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -177,6 +178,7 @@ export function Chat(p: ChatProps) {
       files,
       links,
     );
+    if (plan.ok) playSound('send');
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
     if (plan.navigate && plan.open) {
       if (plan.open.noteId) ui.push({ name: 'note', id: plan.open.noteId });
