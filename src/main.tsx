@@ -10,12 +10,29 @@ import './styles.css';
 const openedAt = Date.now();
 let interacted = false;
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (interacted = true), { once: true, capture: true });
+let updateWaiting = false;
+const typing = () => {
+  const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && !!el.value;
+};
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
+    updateWaiting = true;
     if (!interacted && Date.now() - openedAt < 15000) void updateSW(true);
     else window.dispatchEvent(new CustomEvent('app-update-ready', { detail: () => updateSW(true) }));
   },
+  onRegisteredSW(_url, reg) {
+    // look for a new version whenever the app comes back to the screen
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void reg?.update().catch(() => {});
+    });
+  },
+});
+// an old copy shouldn't linger: a waiting update is applied when the app is reopened
+// (switched back to), unless something is being typed
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && updateWaiting && !typing()) void updateSW(true);
 });
 
 // The keyboard lays over the page (see the viewport meta) and the app sizes itself to the

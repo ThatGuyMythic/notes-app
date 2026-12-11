@@ -1,13 +1,13 @@
 import { CalendarScreen } from './Calendar';
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { currentUser, onToast, savePrefs } from '../lib/app';
+import { currentUser, onToast, savePrefs, sync } from '../lib/app';
 import { db } from '../lib/db';
 import { refreshPushSubscription } from '../services/push';
 import { LinksScreen, LinkViewScreen } from './Links';
 import { WhiteboardsTab } from './Whiteboard';
 import { NotificationsScreen, useDeletionNotices, useOpenFromNotifications } from './Notifications';
-import { usePrefs } from './hooks';
+import { usePrefs, useSyncStatus } from './hooks';
 import { NavProvider, Sidebar, BottomBar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from './Screens';
 import { FriendsScreen } from './Friends';
@@ -61,6 +61,36 @@ function useDeviceSetup() {
   }, []);
 }
 
+/** Changes that haven't uploaded for a while are never silent. */
+function StuckBar() {
+  const s = useSyncStatus();
+  const oldest = useLiveQuery(() => db.outbox.orderBy('seq').first(), []);
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, []);
+  if (!oldest || now - Date.parse(oldest.createdAt) < 60_000) return null;
+  const retry = async () => {
+    setBusy(true);
+    await sync.run();
+    const still = await db.outbox.get(oldest.seq!);
+    setBusy(false);
+    // still stuck: a fresh start of the app clears whatever is in the way
+    if (still && navigator.onLine) location.reload();
+  };
+  return (
+    <div className="update-bar stuck-bar" role="status">
+      <span>
+        {s.pending || 1} change{(s.pending || 1) === 1 ? '' : 's'} not uploaded yet
+        {s.online ? '.' : ' — can’t reach the server. It’s kept on this device and goes up once connected.'}
+      </span>
+      <button className="btn primary" onClick={retry} disabled={busy}>{busy ? 'Trying…' : 'Retry'}</button>
+    </div>
+  );
+}
+
 export function Shell() {
   useTheme();
   useDeviceSetup();
@@ -112,6 +142,7 @@ export function Shell() {
           <button className="icon-btn small" aria-label="Later" onClick={() => setUpdate(null)}>×</button>
         </div>
       )}
+      <StuckBar />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}
       </div>

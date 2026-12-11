@@ -468,10 +468,20 @@ function InstallBanner() {
 
 function FirstSync() {
   const s = useSyncStatus();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 12_000);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <div className="empty">
       <p>{s.online ? 'Getting your notes ready…' : 'You are offline. Your notes will appear after the first sync.'}</p>
       {s.lastError && <p className="muted">{s.lastError}</p>}
+      {slow && s.online && (
+        <p>
+          <button className="btn" onClick={() => location.reload()}>Taking long? Retry</button>
+        </p>
+      )}
     </div>
   );
 }

@@ -58,6 +58,9 @@ function normalizeTimes(row: Record<string, unknown>) {
   return out;
 }
 
+/** Longest a single sync may take before the next one is allowed to start. */
+const SYNC_LIMIT_MS = 90_000;
+
 export class SyncEngine {
   status: SyncStatus = { online: true, pending: 0, syncing: false, lastSyncAt: null, lastError: null };
   private listeners = new Set<Listener>();
@@ -114,16 +117,44 @@ export class SyncEngine {
       this.set({ online: false, pending: await this.d.outbox.count() });
       return;
     }
-    // Only one window syncs at a time (the installed app and a browser tab
-    // share one local database); the other just sees the results.
+    // The installed app and a browser tab share one local database. Only the window
+    // on screen syncs: a phone pauses windows in the background, and one paused
+    // mid-sync must never stop the one in use (it used to keep the turn forever,
+    // so a new account never got its first sync and nothing saved).
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !this.syncHidden) {
+      this.set({ pending: await this.d.outbox.count() });
+      return;
+    }
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
     if (locks?.request) {
-      await locks.request('notes-sync', { ifAvailable: true }, async (lock) => {
-        if (lock) await this.syncNow();
-        else this.set({ pending: await this.d.outbox.count() });
-      });
+      // take the turn even from a paused window; the window in use always wins
+      await locks
+        .request('notes-sync', { steal: true }, () => this.syncWithLimit())
+        .catch((e) => {
+          // another window on screen took the turn: it syncs instead
+          if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+        });
     } else {
-      await this.syncNow();
+      await this.syncWithLimit();
+    }
+  }
+
+  /** Background sync (tests, or a window that must sync while hidden). */
+  syncHidden = false;
+
+  /** A sync that hangs (a request that never answers) gives up so the next one can run. */
+  private async syncWithLimit() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.set({ syncing: false, lastError: 'Sync took too long; trying again.' });
+        resolve();
+      }, SYNC_LIMIT_MS);
+    });
+    try {
+      await Promise.race([this.syncNow(), limit]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

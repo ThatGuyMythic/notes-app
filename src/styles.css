@@ -784,3 +784,5 @@ label.setting-row { display: block; padding: 6px 0; }
 [data-kb] .bottom-bar { display: none; }
 @media (min-width: 700px) { .bottom-bar { display: none; } }
 .home-chip { color: var(--accent-ink, var(--accent)); font-weight: 600; }
+.stuck-bar { bottom: calc(env(safe-area-inset-bottom) + 210px); }
+@media (min-width: 700px) { .stuck-bar { bottom: 160px; } }
