@@ -13,6 +13,7 @@ import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from
 import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
 import { TourOverlay } from './Tour';
+import { TranscriptBar } from './Transcript';
 import { setSoundPrefs } from '../lib/sounds';
 import { brightness, inkOn } from './color';
 
@@ -176,6 +177,7 @@ export function Shell() {
         </div>
       )}
       <StuckBar />
+      <TranscriptBar />
       <TourOverlay />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}

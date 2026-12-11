@@ -116,13 +116,14 @@ function prepare(src: CanvasImageSource, w: number, h: number): HTMLCanvasElemen
   for (let y = 0; y < ch; y++) {
     for (let x = 0; x < cw; x++) {
       const p = y * cw + x;
-      const [g1, n1] = box(grownSum, x, y, r);
+      // (shrunk a few pixels more, so the bubble's soft edge isn't kept as a line around the text)
+      const [g1, n1] = box(grownSum, x, y, r + Math.max(2, Math.round(3 * scale)));
       const inBubble = g1 === n1;
       const [d2, n2] = box(dark, x, y, R);
       const darkArea = d2 > n2 * 0.6;
       let v = lum[p];
       if (inBubble) v = Math.min(255, ((255 - lum[p]) * 255) / bubbleBg);
-      else if (sat[p] > 60) v = 255; // a bubble's coloured rim: not text
+      else if (grown[p] || sat[p] > 60) v = 255; // a bubble's coloured rim (blurry in videos): not text
       else if (darkArea) v = 255 - lum[p];
       const o = p * 4;
       d[o] = d[o + 1] = d[o + 2] = v;
@@ -160,73 +161,156 @@ export async function readImage(blob: Blob, onProgress?: (p: Progress) => void):
   return classify(layoutLines(lines, c.width, c.height));
 }
 
-/** A small grey thumbnail, to tell whether the screen changed between two moments. */
-function thumb(v: HTMLVideoElement): Uint8ClampedArray {
-  const c = document.createElement('canvas');
-  c.width = 24;
-  c.height = 48;
+// ---- screen recordings --------------------------------------------------------
+
+const TW = 24;
+const TH = 192;
+
+/** A small grey copy of the frame: enough to tell how far the screen scrolled. */
+function thumb(v: HTMLVideoElement, c: HTMLCanvasElement): Uint8ClampedArray {
   const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.drawImage(v, 0, 0, 24, 48);
-  const d = g.getImageData(0, 0, 24, 48).data;
-  const out = new Uint8ClampedArray(24 * 48);
+  g.drawImage(v, 0, 0, TW, TH);
+  const d = g.getImageData(0, 0, TW, TH).data;
+  const out = new Uint8ClampedArray(TW * TH);
   for (let i = 0; i < out.length; i++) out[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
   return out;
 }
 
-function changed(a: Uint8ClampedArray | null, b: Uint8ClampedArray) {
-  if (!a) return true;
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-  return sum / a.length > 3;
+/**
+ * How far the picture moved up or down between two frames (in thumbnail rows), and how
+ * different they still are after lining them up (0–255: a big number means a new screen).
+ * Only the middle of the screen is compared: the top and bottom bars don't scroll.
+ */
+export function shiftBetween(a: Uint8ClampedArray, b: Uint8ClampedArray, w = TW, h = TH, max = 64) {
+  const top = Math.round(h * 0.15);
+  const bottom = Math.round(h * 0.85);
+  let best = 0;
+  let bestErr = Infinity;
+  for (let s = -max; s <= max; s++) {
+    let sum = 0;
+    let n = 0;
+    for (let y = top; y < bottom; y++) {
+      const ya = y + s;
+      if (ya < top || ya >= bottom) continue;
+      const ra = ya * w;
+      const rb = y * w;
+      for (let x = 0; x < w; x++) sum += Math.abs(a[ra + x] - b[rb + x]);
+      n += w;
+    }
+    if (n < w * (bottom - top) * 0.4) continue;
+    const err = sum / n;
+    // prefer no movement when it's a tie (still screens)
+    if (err < bestErr - 0.05 || (Math.abs(err - bestErr) <= 0.05 && Math.abs(s) < Math.abs(best))) {
+      bestErr = err;
+      best = s;
+    }
+  }
+  return { shift: best, err: bestErr };
 }
 
 function seek(v: HTMLVideoElement, t: number) {
   return new Promise<void>((res, rej) => {
     const done = () => {
       v.removeEventListener('seeked', done);
+      v.removeEventListener('error', fail);
       res();
     };
+    const fail = () => rej(new Error('This video can’t be played on this device.'));
     v.addEventListener('seeked', done);
-    v.addEventListener('error', () => rej(new Error('This video can’t be played on this device.')), { once: true });
+    v.addEventListener('error', fail, { once: true });
     v.currentTime = t;
   });
 }
 
+/** Where a screen recording's reading got to, so it can carry on after Kitt was closed. */
+export interface VideoProgress {
+  t: number;
+  messages: TranscriptMsg[];
+}
+
 /**
- * Reads a screen recording: looks at it a few times a second, reads each new screen
- * (skipping ones that didn't change), and stitches the messages together without repeats.
+ * Reads a screen recording frame by frame. Every frame is looked at (cheaply) to follow the
+ * scrolling; a frame is read in full whenever a third of a screen of new text has come in,
+ * when the screen settles after moving, or when it changes to something new. Each message
+ * is read several times as it passes, and the surest reading is kept.
  */
-export async function readVideo(blob: Blob, onProgress?: (p: Progress) => void, signal?: AbortSignal): Promise<Transcript> {
+export async function readVideo(
+  blob: Blob,
+  onProgress?: (p: Progress) => void,
+  signal?: AbortSignal,
+  resume?: VideoProgress,
+  onSave?: (p: VideoProgress) => void,
+): Promise<Transcript> {
   onProgress?.({ stage: 'loading', done: 0, label: 'Getting the text reader ready…' });
-  await getWorker((p) => onProgress?.({ stage: 'loading', done: p * 0.15, label: 'Getting the text reader ready…' }));
+  await getWorker((p) => onProgress?.({ stage: 'loading', done: p * 0.05, label: 'Getting the text reader ready…' }));
   const url = URL.createObjectURL(blob);
   const v = document.createElement('video');
   v.muted = true;
   v.playsInline = true;
   v.preload = 'auto';
   v.src = url;
+  const small = document.createElement('canvas');
+  small.width = TW;
+  small.height = TH;
   try {
     await new Promise<void>((res, rej) => {
       v.onloadeddata = () => res();
       v.onerror = () => rej(new Error('This video can’t be played on this device.'));
     });
     const dur = Number.isFinite(v.duration) ? v.duration : 0;
-    const step = Math.max(0.5, dur / 80); // at most about 80 looks
-    let all: TranscriptMsg[] = [];
-    let last: Uint8ClampedArray | null = null;
-    let screens = 0;
-    for (let t = 0; t <= dur + 0.01; t += step) {
-      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-      await seek(v, Math.min(t, Math.max(0, dur - 0.05)));
-      const th = thumb(v);
-      if (!changed(last, th)) continue;
-      last = th;
-      screens++;
-      onProgress?.({ stage: 'reading', done: 0.15 + 0.85 * (t / Math.max(dur, 0.01)), label: `Reading screen ${screens}…` });
+    const STEP = 1 / 30; // every frame of a 30 fps recording
+    let all: TranscriptMsg[] = resume?.messages ?? [];
+    let prev: Uint8ClampedArray | null = null;
+    let moved = 0; // rows scrolled since the last full reading
+    let movedSinceRead = false;
+    let still = 0;
+    let sinceRead = 0;
+    let reads = 0;
+    let lastSave = 0;
+    const read = async (t: number) => {
+      reads++;
+      onProgress?.({ stage: 'reading', done: 0.05 + 0.95 * (t / Math.max(dur, 0.01)), label: `Reading… (${Math.round((100 * t) / Math.max(dur, 0.01))}%)` });
       const c = prepare(v, v.videoWidth, v.videoHeight);
       const lines = await readCanvas(c);
       all = mergeFrame(all, layoutLines(lines, c.width, c.height, { cutEdges: true }));
+      moved = 0;
+      movedSinceRead = false;
+      still = 0;
+      sinceRead = 0;
+      onSave?.({ t, messages: all });
+      lastSave = t;
+    };
+    for (let t = resume?.t ?? 0; t <= dur + 1e-3; t += STEP) {
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      const at = Math.min(t, Math.max(0, dur - 0.02));
+      await seek(v, at);
+      const th = thumb(v, small);
+      sinceRead++;
+      let readNow = prev === null;
+      if (prev) {
+        const { shift, err } = shiftBetween(prev, th);
+        moved += shift;
+        if (shift !== 0 || err > 6) {
+          movedSinceRead = true;
+          still = 0;
+        } else still++;
+        readNow =
+          Math.abs(moved) >= TH * 0.3 || // a third of a screen of new text
+          err > 22 || // a different screen altogether
+          (movedSinceRead && still >= 4) || // it settled after scrolling
+          (movedSinceRead && sinceRead >= 45); // don't go long without a look
+      }
+      prev = th;
+      if (readNow) await read(at);
+      else if (at - lastSave > 3) {
+        onSave?.({ t: at, messages: all });
+        lastSave = at;
+      }
+      if (Math.round(t / STEP) % 15 === 0) {
+        onProgress?.({ stage: 'reading', done: 0.05 + 0.95 * (at / Math.max(dur, 0.01)), label: `Reading… (${Math.round((100 * at) / Math.max(dur, 0.01))}%)` });
+      }
     }
+    if (movedSinceRead || reads === 0) await read(Math.max(0, dur - 0.02));
     // (a chat's name is only trusted from a still screenshot)
     return { ...classify(all), title: undefined };
   } finally {

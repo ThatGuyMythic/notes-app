@@ -76,3 +76,29 @@ dist = long.height - H
 subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-loop', '1', '-i', '/tmp/long_convo.png', '-t', '7', '-r', '30',
     '-vf', f"crop={W}:{H}:0:'min({dist},max(0,(t-1)*{dist}/5))',format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', f'{out}/scroll.mp4'], check=True)
 print('made', long.height)
+
+# a harder recording: a long chat, smaller and more compressed (like a real phone recording),
+# scrolled in quick flicks with short pauses, then one fast scroll to the end
+MORE = CONVO + [
+    ('left', 'Did you remember the marshmallows'), ('right', 'Two bags, the big ones'),
+    ('left', 'Legend. What time are we eating'), ('right', 'Maybe 8 if the fire gets going'),
+    ('left', 'I will bring the chairs from the shed'), ('right', 'Perfect, there are only three inside'),
+    ('left', 'Jordan is coming too by the way'), ('right', 'Nice, haven’t seen Jordan in ages'),
+    ('left', 'He says hi and that he owes you $20'), ('right', 'Ha tell him I have not forgotten'),
+    ('left', 'Weather says snow on Saturday night'), ('right', 'Good thing we have the firewood then'),
+    ('left', 'Bring a deck of cards too'), ('right', 'Already packed'),
+]
+long2 = draw_convo(MORE, False, status=False)
+long2.save('/tmp/long_convo2.png')
+H2 = 2532; dist2 = long2.height - H2
+# position over time: flicks of 400 px each taking 0.35 s, 0.6 s pauses; then a fast run to the bottom
+keys, t, y = [(0, 0)], 0.8, 0
+while y + 400 < dist2 * 0.6:
+    keys += [(t, y), (t + 0.35, y + 400)]; t += 0.95; y += 400
+keys += [(t, y), (t + 0.8, dist2), (t + 2.0, dist2)]
+expr = str(keys[-1][1])
+for (t0, y0), (t1, y1) in reversed(list(zip(keys, keys[1:]))):
+    expr = f"if(lt(t,{t1:.3f}),{y0}+({y1}-{y0})*(t-{t0:.3f})/{max(t1-t0,0.001):.3f},{expr})"
+subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-loop', '1', '-i', '/tmp/long_convo2.png', '-t', f'{keys[-1][0]:.2f}', '-r', '60',
+    '-vf', f"crop={W}:{H2}:0:'{expr}',scale=720:-2,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', f'{out}/scroll2.mp4'], check=True)
+print('made scroll2', long2.height, 'seconds', keys[-1][0])

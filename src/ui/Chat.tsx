@@ -15,7 +15,7 @@ import { Icon } from './Icon';
 import { embedUrl } from './Links';
 import { Composer } from './Composer';
 import { timeLabel, useHold, useNameOf, usePrefs } from './hooks';
-import { TranscriptSheet } from './Transcript';
+import { openTranscript } from './Transcript';
 import { MediaGroup } from './Media';
 import { Sheet, useUi } from './ui';
 import { permIn, type ViewFolder } from '../lib/folders';
@@ -266,7 +266,7 @@ export function Chat(p: ChatProps) {
               const v = await db.note_versions.get(e.version_id);
               const n = v ? await db.notes.get(v.note_id) : undefined;
               if (!n) return toast('This message isn’t in a note any more.');
-              ui.show(<TranscriptSheet items={readable} folderId={n.folder_id} onClose={ui.close} onOpenNote={(id) => ui.push({ name: 'note', id })} />);
+              openTranscript(ui, readable, n.folder_id);
             },
           }]
         : []),

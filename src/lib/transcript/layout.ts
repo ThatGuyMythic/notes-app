@@ -19,6 +19,8 @@ export interface TranscriptMsg {
   text: string;
   /** how sure the reader was (its weakest line), 0–100 */
   confidence?: number;
+  /** every reading of this message so far (a recording shows it in several frames) */
+  readings?: { text: string; confidence: number }[];
 }
 
 export interface Transcript {
@@ -104,7 +106,7 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
     const last = msgs[msgs.length - 1];
     // a short last line of a bubble sits mid-screen: it belongs to the line above when it
     // starts where that one starts (bubble text is left-aligned)
-    if (last && l.y0 - last.y1 < Math.max(last.lineH, h) * 0.95 && Math.abs(l.x0 - last.x0) < 0.04 * width) {
+    if (last && l.y0 - last.y1 < Math.max(last.lineH, h) * 0.95 && Math.abs(l.x0 - last.x0) < 0.04 * width && h / last.lineH > 0.75 && h / last.lineH < 1.35) {
       last.text += (/[-‐]$/.test(last.text) ? '' : ' ') + l.text;
       last.y1 = l.y1;
       last.x1 = Math.max(last.x1, l.x1);
@@ -116,6 +118,8 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
     if (
       last &&
       last.side === side &&
+      // same size of writing (a small "Delivered" under a bubble isn't part of it)
+      h / last.lineH > 0.75 && h / last.lineH < 1.35 &&
       l.y0 - last.y1 < Math.max(last.lineH, h) * 0.95 &&
       Math.min(last.x1, l.x1) - Math.max(last.x0, l.x0) > -0.05 * width
     ) {
@@ -128,7 +132,11 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
     }
     msgs.push({ side, text: l.text, y1: l.y1, lineH: h, x0: l.x0, x1: l.x1, conf: l.confidence });
   }
+  // small print under bubbles ("Delivered", times, "Edited") is smaller than the messages
+  const heights = msgs.map((m) => m.lineH).sort((a, b) => a - b);
+  const typical = heights[Math.floor(heights.length / 2)] ?? 0;
   return msgs
+    .filter((m) => !(m.side !== 'center' && m.lineH < typical * 0.72 && m.text.length <= 14))
     .map(({ side, text, conf }) => ({ side, text: tidy(text), confidence: conf }))
     // a lone letter or mark left over from an edge isn't a message
     .filter((m) => m.text.replace(/[^\p{L}\p{N}]/gu, '').length >= 2);
@@ -172,6 +180,29 @@ export function similarity(a: string, b: string) {
 const SAME = 0.8;
 
 /**
+ * The best of several readings of one message: a bubble cut off at the screen's edge loses
+ * to the whole one; otherwise the reading that most frames agree on, then the surest.
+ */
+export function bestReading(readings: { text: string; confidence: number }[]) {
+  const longest = Math.max(...readings.map((r) => norm(r.text).length));
+  // readings much shorter than the longest are cut off
+  const whole = readings.filter((r) => norm(r.text).length >= longest - 3);
+  const votes = new Map<string, { text: string; n: number; conf: number }>();
+  for (const r of whole) {
+    const k = norm(r.text);
+    const v = votes.get(k) ?? { text: r.text, n: 0, conf: 0 };
+    v.n++;
+    if (r.confidence >= v.conf) {
+      v.conf = r.confidence;
+      v.text = r.text;
+    }
+    votes.set(k, v);
+  }
+  const best = [...votes.values()].sort((a, b) => b.n - a.n || b.conf - a.conf)[0];
+  return { text: best.text, confidence: best.conf };
+}
+
+/**
  * Adds one frame's messages to what's been read so far. Messages already seen (in any
  * frame) are matched rather than repeated; new ones go in where they appear relative
  * to the ones around them, so scrolling either way keeps the order.
@@ -195,9 +226,10 @@ export function mergeFrame(sofar: TranscriptMsg[], frame: TranscriptMsg[]): Tran
   frame.forEach((m, k) => {
     if (match[k] >= 0) {
       const i = match[k];
-      // keep the fuller reading (a bubble cut off in an earlier frame), or the surer one
-      const a = norm(m.text).length, b = norm(out[i].text).length;
-      if (a >= b + 4 || (a >= b - 2 && (m.confidence ?? 0) > (out[i].confidence ?? 0) + 5)) out[i] = m;
+      // keep every reading; the text shown is the one most readings agree on (see bestReading)
+      const o = out[i];
+      const readings = [...(o.readings ?? [{ text: o.text, confidence: o.confidence ?? 0 }]), ...(m.readings ?? [{ text: m.text, confidence: m.confidence ?? 0 }])];
+      out[i] = { ...o, readings, ...bestReading(readings) };
       anchor = Math.max(anchor, i);
       return;
     }

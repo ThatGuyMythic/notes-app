@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classify, isClutter, layoutLines, mergeFrame, similarity, tidy, type ReadLine } from '../src/lib/transcript/layout';
+import { bestReading, classify, isClutter, layoutLines, mergeFrame, similarity, tidy, type ReadLine } from '../src/lib/transcript/layout';
 
 const W = 1000;
 const H = 2000;
@@ -16,7 +16,7 @@ describe('transcript layout', () => {
         line('tonight?', 60, 345, 230),
         line('yes! leaving at 7, | hope', 560, 460, 950),
         line('that works', 560, 505, 780), // short last line, mid-screen
-        line('Delivered', 820, 555, 950, 30),
+        line('Deli', 830, 555, 950, 28), // a cut-off "Delivered": smaller writing, not part of the bubble
         line('ok see you there', 60, 620, 450),
       ],
       W,
@@ -47,6 +47,13 @@ describe('transcript layout', () => {
   it('knows the phone clutter', () => {
     for (const s of ['Delivered', 'Delivere ed', 'Read 3:15 PM', 'iMessage', 'Text Message', 'Yesterday', '10:42 PM', '87%', '•••']) expect(isClutter(s), s).toBe(true);
     for (const s of ['Read the book yet?', 'see you at 7:30', 'ok']) expect(isClutter(s), s).toBe(false);
+  });
+});
+
+describe('choosing among readings', () => {
+  it('prefers agreement, then confidence, and never a cut-off reading', () => {
+    expect(bestReading([{ text: 'see you at 7', confidence: 70 }, { text: 'see you at 7', confidence: 60 }, { text: 'sea you at 7', confidence: 95 }]).text).toBe('see you at 7');
+    expect(bestReading([{ text: 'are we still on', confidence: 99 }, { text: 'are we still on for dinner', confidence: 70 }]).text).toBe('are we still on for dinner');
   });
 });
 
@@ -82,9 +89,34 @@ describe('screen recordings', () => {
     expect(all.map((m) => m.text)).toEqual(['one message here', 'two is mine', 'three from them', 'four is mine']);
   });
 
+  it('a message read in several frames shows the reading most of them agree on', () => {
+    let all = mergeFrame([], [{ side: 'right', text: 'Nice, haven’t seen Jordan in ages', confidence: 80 }]);
+    all = mergeFrame(all, [{ side: 'right', text: 'Nice, haven’t seen Jorda in ages', confidence: 91 }]);
+    all = mergeFrame(all, [{ side: 'right', text: 'Nice, haven’t seen Jordan in ages', confidence: 85 }]);
+    expect(all.map((m) => m.text)).toEqual(['Nice, haven’t seen Jordan in ages']);
+  });
+
   it('a bubble cut off at the screen edge is replaced by its full reading', () => {
     let all = mergeFrame([], [{ side: 'right', text: 'are we still on for' }]);
     all = mergeFrame(all, [{ side: 'right', text: 'are we still on for dinner on friday?' }]);
-    expect(all).toEqual([{ side: 'right', text: 'are we still on for dinner on friday?' }]);
+    expect(all.map(({ side, text }) => ({ side, text }))).toEqual([{ side: 'right', text: 'are we still on for dinner on friday?' }]);
+  });
+});
+
+describe('following the scroll in a recording', () => {
+  it('measures how far the screen moved between two frames', async () => {
+    const { shiftBetween } = await import('../src/lib/transcript/read');
+    const w = 24, h = 192;
+    // a "conversation": stripes of different brightness down the screen
+    const page = (y: number) => ((Math.floor(y / 9) * 37) % 200) + ((y * 7) % 13);
+    const frame = (offset: number) => {
+      const a = new Uint8ClampedArray(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a[y * w + x] = page(y + offset) + (x % 3);
+      return a;
+    };
+    expect(shiftBetween(frame(0), frame(0)).shift).toBe(0);
+    expect(shiftBetween(frame(0), frame(20)).shift).toBe(20); // scrolled down 20 rows
+    expect(shiftBetween(frame(30), frame(12)).shift).toBe(-18); // scrolled back up
+    expect(shiftBetween(frame(0), frame(20)).err).toBeLessThan(1);
   });
 });

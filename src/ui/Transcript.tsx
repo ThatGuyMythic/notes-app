@@ -1,77 +1,65 @@
-import { useEffect, useRef, useState } from 'react';
-import { makeTranscriptNote, media as engine, toast } from '../lib/app';
-import type { Transcript, TranscriptMsg } from '../lib/transcript/layout';
-import { mergeFrame } from '../lib/transcript/layout';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { makeTranscriptNote, toast } from '../lib/app';
+import type { TranscriptMsg } from '../lib/transcript/layout';
+import {
+  continueTranscript, editTranscript, finishTranscript, isViewing, markSeen, setViewing, startTranscript, stopTranscript, transcriptJob,
+} from '../lib/transcript/job';
 import type { Media } from '../shared/types';
 import { Sheet, useUi } from './ui';
 
 type Side = 'left' | 'right';
 
-async function sourceOf(m: Media): Promise<Blob | null> {
-  if (m.type === 'video') return engine.originalBlob(m);
-  // the large display copy (any phone can decode it); the original if that's all there is
-  const url = (await engine.displaySrc(m, 'large')) ?? (await engine.originalSrc(m));
-  if (!url) return null;
-  try {
-    return await (await fetch(url)).blob();
-  } catch {
-    return null;
+export function useTranscriptJob() {
+  const job = useSyncExternalStore(transcriptJob.subscribe, transcriptJob.get);
+  const viewing = useSyncExternalStore(transcriptJob.subscribe, isViewing);
+  return { job, viewing };
+}
+
+/** Starts a transcript of these photos/videos (or shows the one in progress). */
+export function openTranscript(ui: ReturnType<typeof useUi>, items?: Media[], folderId?: string) {
+  if (items && folderId) {
+    const err = startTranscript(items, folderId);
+    if (err) {
+      const cur = transcriptJob.get();
+      // the same ones again: just show it
+      if (!cur || cur.mediaIds.join() !== items.map((m) => m.id).join()) return toast(err);
+    }
   }
+  ui.show(<TranscriptSheet onClose={ui.close} onOpenNote={(id) => ui.push({ name: 'note', id })} />);
 }
 
 /**
- * Reads the text in a message's photos or video and shows it as a conversation (the other
- * person on the left, you on the right) to tidy, then make into a note or copy.
+ * The transcript: reading progress (it carries on if this is closed), then the messages to
+ * tidy — the other person on the left, you on the right — to make into a note, copy or download.
  */
-export function TranscriptSheet({ items, folderId, onClose, onOpenNote }: { items: Media[]; folderId: string; onClose(): void; onOpenNote(id: string): void }) {
+export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOpenNote(id: string): void }) {
   const ui = useUi();
-  const [progress, setProgress] = useState({ done: 0, label: 'Starting…' });
-  const [result, setResult] = useState<Transcript | null>(null);
+  const { job } = useTranscriptJob();
   const [msgs, setMsgs] = useState<(TranscriptMsg & { side: Side })[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const stop = useRef(new AbortController());
+  const done = job?.status === 'done';
 
   useEffect(() => {
-    let live = true;
-    (async () => {
-      const { readImage, readVideo } = await import('../lib/transcript/read');
-      let all: TranscriptMsg[] = [];
-      let kind: Transcript['kind'] = 'text';
-      let title: string | undefined;
-      for (let i = 0; i < items.length; i++) {
-        const m = items[i];
-        const part = (p: { done: number; label: string }) =>
-          live && setProgress({ done: (i + p.done) / items.length, label: items.length > 1 ? `${p.label} (${i + 1} of ${items.length})` : p.label });
-        const blob = await sourceOf(m);
-        if (!blob) throw new Error('This photo or video isn’t on this device yet. Try again when you’re online.');
-        const t = m.type === 'video' ? await readVideo(blob, part, stop.current.signal) : await readImage(blob, part);
-        // several screenshots of one long chat: stitched together without repeats
-        all = mergeFrame(all, t.messages);
-        if (t.kind === 'conversation') kind = 'conversation';
-        title ??= t.title;
-      }
-      if (!live) return;
-      const done: Transcript = { kind, messages: all, title };
-      setResult(done);
-      setMsgs(all.filter((x) => kind !== 'conversation' || x.side !== 'center').map((x) => ({ side: kind === 'conversation' && x.side === 'left' ? 'left' : 'right', text: x.text })));
-    })().catch((e) => {
-      if (live && (e as Error).name !== 'AbortError') setError((e as Error).message || 'The text couldn’t be read.');
-    });
-    return () => {
-      live = false;
-      stop.current.abort();
-      void import('../lib/transcript/read').then((r) => r.releaseReader());
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setViewing(true);
+    return () => setViewing(false);
   }, []);
+  useEffect(() => {
+    if (!done || !job) return;
+    markSeen();
+    setMsgs(job.messages.map((x) => ({ side: job.kind === 'conversation' && x.side === 'left' ? 'left' : 'right', text: x.text })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [done]);
+  const update = (next: (TranscriptMsg & { side: Side })[]) => {
+    setMsgs(next);
+    editTranscript(next);
+  };
 
-  const text = () =>
-    msgs.map((m) => (result?.kind === 'conversation' ? `${m.side === 'left' ? result.title ?? 'Them' : 'Me'}: ${m.text}` : m.text)).join('\n');
+  const conversation = job?.kind === 'conversation';
+  const who = (side: Side) => (side === 'left' ? job?.title ?? 'Them' : 'Me');
+  const text = () => msgs.map((m) => (conversation ? `${who(m.side)}: ${m.text}` : m.text)).join('\n');
 
-  /** The transcript as a plain .txt file, saved to the device. */
   function downloadTxt() {
-    const name = (result?.title ? `Chat with ${result.title}` : 'Transcript').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Transcript';
+    const name = (job?.title ? `Chat with ${job.title}` : 'Transcript').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Transcript';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text() + '\n'], { type: 'text/plain;charset=utf-8' }));
     a.download = `${name} ${new Date().toISOString().slice(0, 10)}.txt`;
@@ -82,46 +70,66 @@ export function TranscriptSheet({ items, folderId, onClose, onOpenNote }: { item
   }
 
   async function makeNote() {
-    const suggested = result?.title ? `Chat with ${result.title}` : result?.kind === 'conversation' ? 'Chat transcript' : 'Transcript';
+    if (!job) return;
+    const suggested = job.title ? `Chat with ${job.title}` : conversation ? 'Chat transcript' : 'Transcript';
     const name = await ui.prompt('Name the note', suggested, 'Make note');
     if (name === null) return;
     setBusy(true);
-    const r = await makeTranscriptNote(folderId, name, msgs);
+    const r = await makeTranscriptNote(job.folderId, name, msgs);
     setBusy(false);
     if (r.error || !r.id) return toast(r.error ?? 'The note couldn’t be made.');
     toast('Note made.');
+    finishTranscript();
     onClose();
     onOpenNote(r.id);
   }
 
+  if (!job) {
+    return (
+      <Sheet title="Transcript" onClose={onClose}>
+        <p className="hint">Nothing is being read right now.</p>
+        <div className="row-buttons"><button className="btn" onClick={onClose}>Close</button></div>
+      </Sheet>
+    );
+  }
+
   return (
     <Sheet title="Transcript" onClose={onClose}>
-      {!result && !error && (
+      {(job.status === 'working' || job.status === 'paused') && (
         <div className="transcript-progress" role="status">
-          <div className="transcript-bar"><span style={{ width: `${Math.round(progress.done * 100)}%` }} /></div>
-          <p className="hint">{progress.label}</p>
-          <p className="hint">Read on this phone; nothing is sent anywhere. The first time takes a little longer.</p>
-          <div className="row-buttons"><button className="btn" onClick={onClose}>Stop</button></div>
+          <div className="transcript-bar"><span style={{ width: `${Math.round(job.done * 100)}%` }} /></div>
+          <p className="hint">{job.status === 'paused' ? 'Paused when Kitt was closed. It carries on from where it stopped.' : job.label}</p>
+          <p className="hint">
+            Read on this phone; nothing is sent anywhere. You can close this and keep using Kitt; it keeps reading
+            {job.messages.length ? ` (${job.messages.length} message${job.messages.length === 1 ? '' : 's'} so far)` : ''}. Leaving Kitt
+            pauses it, and it carries on when you come back.
+          </p>
+          <div className="row-buttons transcript-actions">
+            <button className="btn" onClick={() => { stopTranscript(); onClose(); }}>Stop</button>
+            {job.status === 'paused' ? (
+              <button className="btn primary" onClick={continueTranscript}>Carry on</button>
+            ) : (
+              <button className="btn primary" onClick={onClose}>Keep reading in the background</button>
+            )}
+          </div>
         </div>
       )}
-      {error && (
+      {job.status === 'error' && (
         <>
-          <p className="hint">{error}</p>
-          <div className="row-buttons"><button className="btn" onClick={onClose}>Close</button></div>
+          <p className="hint">{job.error}</p>
+          <div className="row-buttons"><button className="btn" onClick={() => { finishTranscript(); onClose(); }}>Close</button></div>
         </>
       )}
-      {result && msgs.length === 0 && (
+      {done && msgs.length === 0 && (
         <>
-          <p className="hint">No text was found in this {items.some((m) => m.type === 'video') ? 'video' : 'picture'}.</p>
-          <div className="row-buttons"><button className="btn" onClick={onClose}>Close</button></div>
+          <p className="hint">No text was found.</p>
+          <div className="row-buttons"><button className="btn" onClick={() => { finishTranscript(); onClose(); }}>Close</button></div>
         </>
       )}
-      {result && msgs.length > 0 && (
+      {done && msgs.length > 0 && (
         <>
           <p className="hint">
-            {result.kind === 'conversation'
-              ? `${result.title ?? 'The other person'} on the left, you on the right. Tap a message to fix it.`
-              : 'Tap a line to fix it.'}
+            {conversation ? `${job.title ?? 'The other person'} on the left, you on the right. Tap a message to fix it.` : 'Tap a line to fix it.'}
           </p>
           <div className="transcript-list">
             {msgs.map((m, i) => (
@@ -131,26 +139,46 @@ export function TranscriptSheet({ items, folderId, onClose, onOpenNote }: { item
                   onClick={async () => {
                     const t = await ui.prompt('Fix the text', m.text, 'Save');
                     if (t === null) return;
-                    setMsgs(t.trim() ? msgs.map((x, j) => (j === i ? { ...x, text: t.trim() } : x)) : msgs.filter((_, j) => j !== i));
+                    update(t.trim() ? msgs.map((x, j) => (j === i ? { ...x, text: t.trim() } : x)) : msgs.filter((_, j) => j !== i));
                   }}
                 >{m.text}</button>
                 <span className="transcript-tools">
-                  <button className="icon-btn small" aria-label="Other side" title="Other side" onClick={() => setMsgs(msgs.map((x, j) => (j === i ? { ...x, side: x.side === 'left' ? 'right' : 'left' } : x)))}>⇄</button>
-                  <button className="icon-btn small" aria-label="Take out" title="Take out" onClick={() => setMsgs(msgs.filter((_, j) => j !== i))}>×</button>
+                  <button className="icon-btn small" aria-label="Other side" title="Other side" onClick={() => update(msgs.map((x, j) => (j === i ? { ...x, side: x.side === 'left' ? 'right' : 'left' } : x)))}>⇄</button>
+                  <button className="icon-btn small" aria-label="Take out" title="Take out" onClick={() => update(msgs.filter((_, j) => j !== i))}>×</button>
                 </span>
               </div>
             ))}
           </div>
           <div className="row-buttons transcript-actions">
-            {result.kind === 'conversation' && (
-              <button className="btn" onClick={() => setMsgs(msgs.map((x) => ({ ...x, side: x.side === 'left' ? 'right' : 'left' })))}>Swap sides</button>
-            )}
+            {conversation && <button className="btn" onClick={() => update(msgs.map((x) => ({ ...x, side: x.side === 'left' ? 'right' : 'left' })))}>Swap sides</button>}
             <button className="btn" onClick={() => void navigator.clipboard?.writeText(text()).then(() => toast('Copied.'))}>Copy text</button>
             <button className="btn" onClick={downloadTxt}>Download .txt</button>
             <button className="btn primary" disabled={busy} onClick={() => void makeNote()}>Make a note</button>
           </div>
+          <div className="row-buttons">
+            <button className="btn ghost" onClick={async () => { if (await ui.confirm('Throw this transcript away?', 'Throw away')) { finishTranscript(); onClose(); } }}>Throw away</button>
+          </div>
         </>
       )}
     </Sheet>
+  );
+}
+
+/** The bar at the bottom while a transcript is being read, or is ready to look at. */
+export function TranscriptBar() {
+  const ui = useUi();
+  const { job, viewing } = useTranscriptJob();
+  if (!job || viewing) return null;
+  const label =
+    job.status === 'working' ? `Reading transcript… ${Math.round(job.done * 100)}%`
+    : job.status === 'paused' ? 'Transcript paused'
+    : job.status === 'error' ? 'Transcript couldn’t be read'
+    : 'Transcript ready';
+  return (
+    <button className={`transcript-pill ${job.status}`} onClick={() => openTranscript(ui)}>
+      {job.status === 'working' && <span className="transcript-pill-bar" style={{ width: `${Math.round(job.done * 100)}%` }} />}
+      <span className="transcript-pill-text">{label}</span>
+      <b>{job.status === 'paused' ? 'Carry on' : 'Open'}</b>
+    </button>
   );
 }
