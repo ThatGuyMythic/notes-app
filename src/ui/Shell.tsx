@@ -14,6 +14,7 @@ import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
 import { TourOverlay } from './Tour';
 import { setSoundPrefs } from '../lib/sounds';
+import { brightness, inkOn } from './color';
 
 const BASES = {
   gray: { light: ['#f2f3f5', '#ffffff', '#e6e8eb', '#1d2127', '#6b7280'], dark: ['#15171a', '#1f2226', '#2a2e33', '#eceef1', '#9aa1ab'] },
@@ -31,7 +32,10 @@ function useTheme() {
     m.addEventListener('change', fn);
     return () => m.removeEventListener('change', fn);
   }, []);
-  const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && systemDark);
+  const chosenDark = prefs.theme === 'dark' || (prefs.theme === 'system' && systemDark);
+  // a background colour of your own decides light or dark text by itself (white → dark text)
+  const bgBright = brightness(prefs.bgColor);
+  const dark = bgBright === null ? chosenDark : bgBright < 0.4;
   useEffect(() => {
     const base = BASES[prefs.base][dark ? 'dark' : 'light'];
     const [text, muted] = [base[3], base[4]];
@@ -51,6 +55,22 @@ function useTheme() {
     r.setProperty('--text', text);
     r.setProperty('--muted', muted);
     r.setProperty('--accent', prefs.accent);
+    // a pale highlight (white, light yellow…) gets dark text on it, and darker links
+    const accentBright = brightness(prefs.accent) ?? 0;
+    r.setProperty('--on-accent', inkOn(prefs.accent));
+    document.documentElement.toggleAttribute('data-pale-accent', accentBright > 0.6);
+    if (accentBright > 0.6) {
+      r.setProperty('--accent-ink', `color-mix(in srgb, ${prefs.accent} 25%, ${text})`);
+      r.setProperty('--accent-soft', `color-mix(in srgb, ${prefs.accent} 55%, ${dark ? '#3a3f45' : '#d8dce1'})`);
+      // a pale highlight would disappear on a pale page: edges and outlines get a darker line
+      r.setProperty('--accent-edge', `color-mix(in srgb, ${text} 45%, transparent)`);
+      r.setProperty('--accent-line', `color-mix(in srgb, ${prefs.accent} 40%, ${text})`);
+    } else {
+      r.removeProperty('--accent-ink');
+      r.removeProperty('--accent-soft');
+      r.removeProperty('--accent-edge');
+      r.removeProperty('--accent-line');
+    }
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
   }, [prefs.base, prefs.accent, prefs.bgColor, prefs.textSize, prefs.bgImage, prefs.bgFade, dark]);

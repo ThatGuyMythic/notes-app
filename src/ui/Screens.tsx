@@ -1,3 +1,4 @@
+import { inkOn } from './color';
 import { DEFAULT_SOUNDS, previewSound, SOUND_CHOICES, type SoundName, type SoundPrefs } from '../lib/sounds';
 import { useMouseReorder, withOrder } from './reorder';
 import { TourBanner, TutorialSection } from './Tour';
@@ -42,7 +43,7 @@ export function FolderAvatar({ folder, size = 40 }: { folder: Folder & { shared?
   return (
     <div
       className={`avatar folder-art pat-${art.pattern}`}
-      style={{ ['--c' as string]: folder.color, ['--px' as string]: `${art.x}%`, ['--py' as string]: `${art.y}%`, ['--rot' as string]: `${art.rot}deg`, width: size, height: size, fontSize: size * 0.45 }}
+      style={{ ['--c' as string]: folder.color, ['--px' as string]: `${art.x}%`, ['--py' as string]: `${art.y}%`, ['--rot' as string]: `${art.rot}deg`, width: size, height: size, fontSize: size * 0.45, color: inkOn(folder.color) }}
     >
       <span className="avatar-glyph">{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
       {folder.shared && (
@@ -794,7 +795,7 @@ function SubfolderChip({ folder, onTap, onHold, extra, lifted }: { folder: Folde
   const hold = useHold(onHold, onTap);
   return (
     <div className={`subfolder-chip${lifted ? ' lifted' : ''}`} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onTap()} {...hold} {...extra}>
-      <span className="chip-avatar" style={{ background: folder.color }}>{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
+      <span className="chip-avatar" style={{ background: folder.color, color: inkOn(folder.color) }}>{folder.avatar || folder.name.charAt(0).toUpperCase()}</span>
       {folder.name}
     </div>
   );

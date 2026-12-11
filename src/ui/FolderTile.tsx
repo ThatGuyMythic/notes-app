@@ -1,3 +1,4 @@
+import { inkOn } from './color';
 // A folder as an icon with its name underneath (Folders tab and Links tab grids).
 import { useHold } from './hooks';
 import { Icon } from './Icon';
@@ -11,7 +12,7 @@ export function FolderIcon({ color, glyph, shared, size = 56 }: { color: string;
         <path className="fi-front" d="M2 24a6 6 0 0 1 6-6h84a6 6 0 0 1 6 6v50a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6z" />
         <path className="fi-gloss" d="M2 24a6 6 0 0 1 6-6h84a6 6 0 0 1 6 6v14C70 46 30 46 2 40z" />
       </svg>
-      {glyph && <span className="fi-glyph" style={{ fontSize: size * 0.34 }}>{glyph}</span>}
+      {glyph && <span className="fi-glyph" style={{ fontSize: size * 0.34, color: inkOn(color) }}>{glyph}</span>}
       {shared && (
         <span className="avatar-badge" title="Shared">
           <Icon name="group" size={Math.max(10, Math.round(size * 0.22))} />

@@ -111,7 +111,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; background
 .composer textarea { flex: 1; border: 0; outline: 0; resize: none; background: none; padding: 8px 0; line-height: 1.35; font-size: 16px; max-height: 180px; min-width: 0; }
 .composer .icon-btn { width: 36px; height: 36px; }
 .flip.left { transform: scaleX(-1); color: var(--accent-ink); }
-.send-btn { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; }
+.send-btn { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; flex: none; }
 .send-btn:disabled { background: var(--line); color: var(--muted); opacity: 1; }
 .box-backdrop { position: fixed; inset: 0; z-index: 20; }
 .name-box { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); z-index: 21; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.15); display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
@@ -172,7 +172,7 @@ mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: in
 .row-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
 .row-buttons.left { justify-content: flex-start; }
 .btn { padding: 9px 16px; border-radius: 12px; background: var(--line); font-weight: 500; }
-.btn.primary { background: var(--accent); color: #fff; }
+.btn.primary { background: var(--accent); color: var(--on-accent, #fff); }
 .btn.danger { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
 .btn.wide { width: 100%; padding: 12px; }
 .field { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); font-size: 16px; outline-color: var(--accent); }
@@ -490,9 +490,9 @@ button, .chip-btn, .send-btn, .icon-btn { transition: transform 0.15s, backgroun
 .cal-wd { text-align: center; font-size: 11.5px; color: var(--muted); padding: 2px 0 4px; font-weight: 600; }
 .cal-day { position: relative; min-height: 50px; border-radius: 10px; display: flex; flex-direction: column; align-items: stretch; padding: 4px 0 3px; background: var(--surface); }
 .cal-day.other { opacity: 0.45; }
-.cal-day.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-day.sel { outline: 2px solid var(--accent-line, var(--accent)); outline-offset: -2px; }
 .cal-num { font-size: 13.5px; font-weight: 600; align-self: center; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center; }
-.cal-day.today .cal-num { background: var(--accent); color: #fff; }
+.cal-day.today .cal-num { background: var(--accent); color: var(--on-accent, #fff); }
 .cal-bars { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
 .cal-bar { height: 4px; margin: 0 -1px; opacity: 0.85; }
 .cal-bar.first { margin-left: 5px; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
@@ -602,7 +602,7 @@ label.setting-row { display: block; padding: 6px 0; }
 .btn { border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-1), inset 0 0 0 0.5px var(--line); }
 .btn.primary, .send-btn:not(:disabled) {
   background: var(--gloss), linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, white), var(--accent) 60%, color-mix(in srgb, var(--accent) 88%, black));
-  color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / 0.15);
+  color: var(--on-accent, #fff); text-shadow: 0 1px 1px rgb(0 0 0 / 0.15);
   box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset, 0 -1px 0 rgb(0 0 0 / 0.08) inset, 0 4px 12px -4px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .btn.danger { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--danger) 30%, transparent); }
@@ -792,7 +792,7 @@ label.setting-row { display: block; padding: 6px 0; }
 .pick-day { aspect-ratio: 1 / 1; max-height: 46px; border-radius: 50%; font-size: 15px; background: none; color: var(--text); display: flex; align-items: center; justify-content: center; margin: 1px auto; width: 100%; max-width: 46px; }
 .pick-day.other { opacity: 0.45; }
 .pick-day.today { font-weight: 700; color: var(--accent); }
-.pick-day.on { background: var(--accent); color: #fff; opacity: 1; }
+.pick-day.on { background: var(--accent); color: var(--on-accent, #fff); opacity: 1; }
 .pick-day.orig { box-shadow: inset 0 0 0 2px var(--accent); color: var(--muted); }
 .picker-chosen { min-height: 1.4em; margin: 8px 2px; }
 /* date form (edit / new event) */
@@ -862,3 +862,6 @@ html[data-chat-image] .bubble { box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
 .sound-row > span { min-width: 76px; }
 .picker-grid { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .pick-day { -webkit-touch-callout: none; }
+/* a pale highlight colour still shows: a thin edge around anything filled with it */
+html[data-pale-accent] :is(.cal-day.today .cal-num, .pick-day.on, .btn.primary, .send-btn:not(:disabled)) { box-shadow: inset 0 0 0 1.5px var(--accent-edge); }
+html[data-pale-accent] .pick-day.orig { box-shadow: inset 0 0 0 2px var(--accent-line); }
