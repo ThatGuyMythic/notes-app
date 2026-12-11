@@ -211,10 +211,10 @@ export function Chat(p: ChatProps) {
     );
     if (plan.ok) playSound('send');
     if (plan.ok && text.trim().startsWith('+')) setMergeId(null);
-    // jotting from home stays home (it already shows the home folder's chat, with search);
-    // a message whose first line names another folder or note still goes there
-    const stayHome = p.mode === 'home' && plan.open && !plan.open.noteId && plan.open.folderId === p.folderId;
-    if (plan.navigate && plan.open && !stayHome) {
+    // the home chat stays put when you jot something; typing just a folder's or note's
+    // name (nothing else, so nothing is saved) opens it
+    const justAName = plan.ops.length === 0;
+    if (plan.navigate && plan.open && (p.mode !== 'home' || justAName)) {
       if (plan.open.noteId) ui.push({ name: 'note', id: plan.open.noteId });
       else ui.push({ name: 'folder', id: plan.open.folderId, mode: 'chat' });
     }
