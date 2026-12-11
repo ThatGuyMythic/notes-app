@@ -15,6 +15,24 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- if the app's code never starts (a download failed, an old saved copy), don't leave a white page -->
+    <script>
+      setTimeout(function () {
+        if (window.__kittStarted) return;
+        var r = document.getElementById('root');
+        if (!r || r.childElementCount) return;
+        r.innerHTML = '<div style="font:16px system-ui,sans-serif;max-width:360px;margin:18vh auto 0;padding:0 22px;text-align:center">' +
+          '<h1 style="font-size:26px">Kitt didn\u2019t open</h1><p style="color:#667">Check the internet connection, then try again. Your notes are saved on the server.</p>' +
+          '<p><button id="kr" style="font:inherit;padding:10px 18px;margin:4px">Reload</button><button id="kf" style="font:inherit;padding:10px 18px;margin:4px">Start fresh</button></p></div>';
+        document.getElementById('kr').onclick = function () { location.reload(); };
+        document.getElementById('kf').onclick = function () {
+          var p = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) p.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (x) { return x.unregister(); })); }));
+          if (window.caches) p.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+          Promise.all(p).catch(function () {}).then(function () { location.replace('/'); });
+        };
+      }, 12000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

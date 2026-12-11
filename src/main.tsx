@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './ui/App';
+import { CrashGuard } from './ui/Rescue';
 import './styles.css';
 import { installTapSounds } from './lib/sounds';
 
@@ -82,8 +83,11 @@ document.addEventListener('focusout', settle);
 window.addEventListener('kb-test', fit);
 fit();
 
+(window as Window & { __kittStarted?: boolean }).__kittStarted = true;
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </StrictMode>,
 );
