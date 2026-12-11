@@ -8,3 +8,4 @@ dev-dist
 *.tsbuildinfo
 deno.lock
 public/fonts
+.env.production.local

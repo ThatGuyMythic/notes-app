@@ -79,7 +79,7 @@ function useFolderMenu() {
     ui.actions(f.name, [
       ...sharing,
       {
-        label: f.joined ? 'Rename (just for me)' : 'Rename', disabled: f.is_main, hint: f.is_main ? 'main is fixed' : undefined,
+        label: f.joined ? 'Rename (just for me)' : 'Rename',
         run: async () => {
           const name = await ui.prompt(f.joined ? 'Your name for this folder (only you see it)' : 'Rename folder', f.name);
           if (name !== null) done(await renameFolder(f.id, name));

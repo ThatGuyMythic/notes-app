@@ -181,10 +181,15 @@ describe('row-level security: one user never reaches another user’s data', () 
 });
 
 describe('protected records', () => {
-  it('main folder cannot be deleted, renamed or moved; a second main cannot be made', async () => {
+  it('main folder can be renamed but not deleted or moved; a second main cannot be made', async () => {
     const main = await mainOf(A);
     await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'folders', op: 'delete', id: main }]))).rejects.toThrow(/main folder/);
-    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'folders', op: 'update', row: { id: main, name: 'home' } }]))).rejects.toThrow(/main folder/);
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'folders', op: 'update', row: { id: main, name: 'inbox' } }]));
+    expect((await rows(db, `select name, is_main from public.folders where id = $1`, [main]))[0]).toMatchObject({ name: 'inbox', is_main: true });
+    // the other person's main can't be renamed by A
+    const bMain = await mainOf(B);
+    await as(db, A, (tx) => applyBatch(tx, [{ t: 'folders', op: 'update', row: { id: bMain, name: 'hacked' } }])).catch(() => null);
+    expect((await rows(db, `select name from public.folders where id = $1`, [bMain]))[0].name).toBe('main');
     await seedA();
     await expect(
       as(db, A, (tx) => applyBatch(tx, [{ t: 'folders', op: 'update', row: { id: main, parent_folder_id: id(1) } }])),

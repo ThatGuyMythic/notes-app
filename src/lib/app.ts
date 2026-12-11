@@ -281,7 +281,6 @@ export async function renameFolder(id: string, name: string) {
   const { folders, notes } = await own();
   const f = folders.find((x) => x.id === id);
   if (!f) return 'Folder not found.';
-  if (f.is_main) return "The main folder can't be renamed.";
   name = name.trim();
   if (name === f.name) return null;
   if ((f as ViewFolder).joined) {
