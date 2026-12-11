@@ -786,3 +786,13 @@ label.setting-row { display: block; padding: 6px 0; }
 .home-chip { color: var(--accent-ink, var(--accent)); font-weight: 600; }
 .stuck-bar { bottom: calc(env(safe-area-inset-bottom) + 210px); }
 @media (min-width: 700px) { .stuck-bar { bottom: 160px; } }
+/* calendar: pick several days */
+.picker-head { justify-content: center; }
+.picker-head b { min-width: 140px; text-align: center; }
+.picker-grid { margin: 0 2px; }
+.pick-day { aspect-ratio: 1 / 1; max-height: 46px; border-radius: 50%; font-size: 15px; background: none; color: var(--text); display: flex; align-items: center; justify-content: center; margin: 1px auto; width: 100%; max-width: 46px; }
+.pick-day.other { opacity: 0.45; }
+.pick-day.today { font-weight: 700; color: var(--accent); }
+.pick-day.on { background: var(--accent); color: #fff; opacity: 1; }
+.pick-day.orig { box-shadow: inset 0 0 0 2px var(--accent); color: var(--muted); }
+.picker-chosen { min-height: 1.4em; margin: 8px 2px; }

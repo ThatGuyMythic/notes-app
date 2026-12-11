@@ -2,6 +2,8 @@
 // list every note tied to it. "Created" shows notes by the day they were made.
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { addDateToDays, toast } from '../lib/app';
 import { db } from '../lib/db';
 import { addDays, describeDate, monthGrid, occurrenceStart, occursOn, parseYmd, ymd } from '../shared/dates';
 import { folderPath } from '../shared/resolver';
@@ -9,7 +11,8 @@ import { plainText } from '../shared/links';
 import type { Entry, Folder, Note, NoteDate } from '../shared/types';
 import { Icon } from './Icon';
 import { NavButton } from './nav';
-import { useUi } from './ui';
+import { useHold } from './hooks';
+import { Sheet, useUi } from './ui';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEK = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -40,6 +43,7 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
     return { y, m };
   });
   const [mode, setMode] = useState<'dates' | 'created'>('dates');
+  const [copying, setCopying] = useState<NoteDate | null>(null);
   useEffect(() => {
     if (openDay) {
       setSelected(openDay);
@@ -193,7 +197,15 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
                   .sort((a, b) => (a.date.start_time ?? '').localeCompare(b.date.start_time ?? ''))
                   .map((x) => (
                     <li key={x.date.id}>
-                      <button className="cal-item" onClick={() => open(x.note, x.date.version_id)}>
+                      <CalItem
+                        onTap={() => open(x.note, x.date.version_id)}
+                        onHold={() =>
+                          ui.actions(describeDate(x.date, today), [
+                            { label: 'Open', run: () => open(x.note, x.date.version_id) },
+                            { label: 'Add to other dates', hint: 'Pick as many days as you want', run: () => setCopying(x.date) },
+                          ])
+                        }
+                      >
                         <span className="cal-swatch" style={{ background: x.folder.color }} />
                         <span className="cal-item-main">
                           <span className="cal-item-title">
@@ -206,11 +218,25 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
                           {x.entry && plainText(x.entry.body, false) && <span className="cal-item-text">{plainText(x.entry.body, false)}</span>}
                           <span className="cal-item-path">{pathOf(x.folder)}</span>
                         </span>
-                      </button>
+                      </CalItem>
                     </li>
                   ))}
               </ul>
             ))}
+          {copying && createPortal(
+            <DaysPicker
+              date={copying}
+              today={today}
+              onClose={() => setCopying(null)}
+              onDone={async (days) => {
+                const n = await addDateToDays(copying.id, days);
+                setCopying(null);
+                toast(`Added to ${n} more day${n === 1 ? '' : 's'}.`);
+              }}
+            />,
+            // above the tab bar, like every other menu
+            document.querySelector('.app') ?? document.body,
+          )}
           {mode === 'created' &&
             (created.length === 0 ? (
               <p className="muted small">No notes were made on this day.</p>
@@ -245,4 +271,73 @@ function listFor(day: string, all: Dated[]) {
 function fmtShort(day: string) {
   const { m, d } = parseYmd(day);
   return `${m}/${d}`;
+}
+
+function CalItem({ onTap, onHold, children }: { onTap: () => void; onHold: () => void; children: React.ReactNode }) {
+  const hold = useHold(onHold, onTap, { mouseHold: false });
+  return (
+    <button className="cal-item" {...hold}>
+      {children}
+    </button>
+  );
+}
+
+/** Tap any number of days (any month) to put the same date on them too. */
+function DaysPicker({ date, today, onClose, onDone }: { date: NoteDate; today: string; onClose: () => void; onDone: (days: string[]) => void }) {
+  const [month, setMonth] = useState(() => {
+    const { y, m } = parseYmd(date.start_date);
+    return { y, m };
+  });
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const step = (n: number) =>
+    setMonth(({ y, m }) => {
+      const t = m - 1 + n;
+      return { y: y + Math.floor(t / 12), m: ((t % 12) + 12) % 12 + 1 };
+    });
+  const toggle = (day: string) =>
+    setChosen((c) => {
+      const next = new Set(c);
+      if (next.has(day)) next.delete(day);
+      else next.add(day);
+      return next;
+    });
+  const list = [...chosen].sort();
+  return (
+    <Sheet title="Add to other dates" onClose={onClose}>
+      <p className="muted small">
+        {describeDate(date, today)} — tap every day it should also be on.{date.repeat || date.repeats_yearly ? ' The copies happen once each (they don’t repeat).' : ''}
+      </p>
+      <div className="cal-nav picker-head">
+        <button className="ver-arrow" aria-label="Previous month" onClick={() => step(-1)}><Icon name="back" size={18} /></button>
+        <b>{MONTHS[month.m - 1]} {month.y}</b>
+        <button className="ver-arrow flip-x" aria-label="Next month" onClick={() => step(1)}><Icon name="back" size={18} /></button>
+      </div>
+      <div className="cal-grid picker-grid">
+        {WEEK.map((w, i) => <span key={i} className="cal-wd">{w}</span>)}
+        {monthGrid(month.y, month.m).map((day) => {
+          const { m, d } = parseYmd(day);
+          const original = occursOn(date, day);
+          return (
+            <button
+              key={day}
+              className={`pick-day${m !== month.m ? ' other' : ''}${chosen.has(day) ? ' on' : ''}${original ? ' orig' : ''}${day === today ? ' today' : ''}`}
+              aria-pressed={chosen.has(day)}
+              aria-label={`${MONTHS[m - 1]} ${d}${original ? ', already on this day' : ''}`}
+              disabled={original}
+              onClick={() => toggle(day)}
+            >
+              {d}
+            </button>
+          );
+        })}
+      </div>
+      <p className="muted small picker-chosen">{list.length ? list.map((d) => fmtShort(d)).join(', ') : 'No days picked yet.'}</p>
+      <div className="row-buttons">
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={!list.length} onClick={() => onDone(list)}>
+          {list.length ? `Add to ${list.length} day${list.length === 1 ? '' : 's'}` : 'Add'}
+        </button>
+      </div>
+    </Sheet>
+  );
 }

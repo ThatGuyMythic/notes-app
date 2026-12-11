@@ -12,6 +12,7 @@ import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
 import type { LinkDraft } from '../shared/links';
+import { addDays, daysBetween } from '../shared/dates';
 import { newWhiteboardOps, queueWhiteboardSave } from './whiteboards';
 import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
@@ -431,6 +432,33 @@ export async function createFolder(name: string, parentId: string | null) {
   if (problem) return problem + '.';
   await run(newFolderOps(env(), name, parentId).ops);
   return null;
+}
+
+/**
+ * Puts the same date (time, reminder, bubble) on other days too. Each copy happens once:
+ * a repeating date's copies don't repeat. A range keeps its length.
+ */
+export async function addDateToDays(dateId: string, days: string[]) {
+  const d = await db.note_dates.get(dateId);
+  if (!d || !days.length) return 0;
+  const e = env();
+  const now = e.now();
+  const len = d.end_date ? daysBetween(d.start_date, d.end_date) : 0;
+  await run(
+    [...new Set(days)].map((day) => ({
+      t: 'note_dates' as const,
+      op: 'insert' as const,
+      row: {
+        id: e.newId(), version_id: d.version_id, entry_id: d.entry_id,
+        start_date: day, end_date: len ? addDays(day, len) : null,
+        start_time: d.start_time, end_time: d.end_time,
+        repeats_yearly: false, repeat: null, repeat_until: null,
+        reminder: d.reminder, reminder_offset: d.reminder_offset,
+        created_at: now, updated_at: now,
+      },
+    })),
+  );
+  return days.length;
 }
 
 export async function setNoteColor(id: string, color: string | null) {

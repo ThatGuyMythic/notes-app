@@ -22,7 +22,7 @@ type Box =
   /** "*" typed inside a sentence: link to a note (made if new) */
   | { kind: 'nlink'; name: string; folder: string; at: number }
   /** "@": a date line (at the start of a line) or a date link (inside a sentence) */
-  | { kind: 'date'; text: string; at: number; line: boolean; repeat: string; ends: 'never' | 'times' | 'until'; endN: string; endDate: string; remind: boolean };
+  | { kind: 'date'; text: string; at: number; line: boolean; repeat: string; ends: 'never' | 'times' | 'days' | 'until'; endN: string; endDate: string; remind: boolean };
 
 export interface ComposerProps {
   mode: 'home' | 'folder' | 'note';
@@ -486,6 +486,7 @@ type DateBox = Extract<Box, { kind: 'date' }>;
 const dateText = (b: DateBox) => {
   let ends = '';
   if (b.repeat && b.ends === 'times' && /^\d{1,3}$/.test(b.endN.trim())) ends = `${b.endN.trim()} times`;
+  if (b.repeat && b.ends === 'days' && /^\d{1,3}$/.test(b.endN.trim())) ends = `for ${b.endN.trim()} days`;
   if (b.repeat && b.ends === 'until' && b.endDate) {
     const { y, m, d } = parseYmd(b.endDate);
     ends = `until ${m}/${d}/${y}`;
@@ -553,7 +554,7 @@ function LinkBox({
           <label>Day <input type="date" onChange={(e) => pickDay(e.target.value)} /></label>
           <label>Time <input type="time" onChange={(e) => pickTime(e.target.value)} /></label>
         </div>
-        {box.line && (
+        {(
           <div className="date-flags">
             <label>
               Repeat
@@ -564,19 +565,20 @@ function LinkBox({
             <label><input type="checkbox" checked={box.remind} onChange={(e) => onChange({ ...box, remind: e.target.checked })} /> Remind me</label>
           </div>
         )}
-        {box.line && box.repeat && (
+        {box.repeat && (
           <div className="date-flags">
             <label>
               Ends
               <select className="field-sm" value={box.ends} onChange={(e) => onChange({ ...box, ends: e.target.value as DateBox['ends'] })}>
                 <option value="never">Never</option>
                 <option value="times">After a number of times</option>
+                <option value="days">After a number of days</option>
                 <option value="until">On a day</option>
               </select>
             </label>
-            {box.ends === 'times' && (
+            {(box.ends === 'times' || box.ends === 'days') && (
               <label>
-                <input className="field-sm num" type="number" inputMode="numeric" min={1} max={999} value={box.endN} onChange={(e) => onChange({ ...box, endN: e.target.value })} /> times
+                <input className="field-sm num" type="number" inputMode="numeric" min={1} max={999} value={box.endN} onChange={(e) => onChange({ ...box, endN: e.target.value })} /> {box.ends}
               </label>
             )}
             {box.ends === 'until' && (
