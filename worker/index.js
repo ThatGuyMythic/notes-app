@@ -18,6 +18,11 @@ async function keepAlive() {
 export default {
   // app files; unknown paths get index.html (set in wrangler.jsonc)
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.hostname === 'www.kittnotes.app') {
+      url.hostname = 'kittnotes.app';
+      return Response.redirect(url.toString(), 301);
+    }
     return env.ASSETS.fetch(request);
   },
   async scheduled(_event, _env, ctx) {

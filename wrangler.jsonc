@@ -8,6 +8,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
+  // the app's address (bought on Cloudflare); www just sends people to the main address
+  "routes": [
+    { "pattern": "kittnotes.app", "custom_domain": true },
+    { "pattern": "www.kittnotes.app", "custom_domain": true }
+  ],
   // twice a day: 14:17 UTC (8:17 AM Chicago in winter) and 01:47 UTC (7:47 PM Chicago)
   "triggers": { "crons": ["17 14 * * *", "47 1 * * *"] }
 }
