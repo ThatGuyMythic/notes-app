@@ -12,7 +12,7 @@ import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
 import type { LinkDraft } from '../shared/links';
-import { addDays, daysBetween } from '../shared/dates';
+import { addDays, daysBetween, type DateValue } from '../shared/dates';
 import { newWhiteboardOps, queueWhiteboardSave } from './whiteboards';
 import { deleteVersionOps, newVersionOps } from './versions';
 import { latestUndoable, planUndo, UNDO_WINDOW_MS, undoRecordFor, undoReply } from './undo';
@@ -349,6 +349,11 @@ export async function deleteVersion(versionId: string) {
   await run(ops);
   media.markDirty();
   return null;
+}
+
+/** Changes when a date is (its day, time, repeat, reminder). */
+export async function updateDate(id: string, v: DateValue) {
+  return run([{ t: 'note_dates', op: 'update', row: { id, ...v, repeat: v.repeat ?? null, repeat_until: v.repeat_until ?? null } }]);
 }
 
 export async function deleteDate(id: string) {

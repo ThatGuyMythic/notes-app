@@ -113,7 +113,7 @@ export function useOpenFromNotifications() {
         void readShare(share).then((c) => {
           if (c && (c.text || c.files.length)) {
             deliverCapture(c);
-            toast('Shared to Kitt. Send it here, or start the first line with #folder or folder *note.');
+            toast('Shared to Kitt. Send it to save it.');
           }
         });
       } else deliverCapture({ text: '', files: [] });

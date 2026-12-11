@@ -1,3 +1,4 @@
+import { TourBanner, TutorialSection } from './Tour';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -331,7 +332,7 @@ function StickyGrid({ folderId, notes, onOpen, onMenu, onAdd }: { folderId: stri
       ))}
       <button className="sticky add" onClick={onAdd} aria-label="New note">
         <Icon name="plus" />
-        <span>Note</span>
+        <span>New note</span>
       </button>
       {drag &&
         dragged &&
@@ -417,6 +418,7 @@ export function HomeScreen() {
         <NavButton />
       </header>
       <PinChips folders={folders ?? []} onSearch={setQ} />
+      {!q.trim() && <TourBanner />}
       <InstallBanner />
       {q.trim() ? (
         <SearchPanel term={q} folders={folders ?? []} />
@@ -428,7 +430,7 @@ export function HomeScreen() {
           folderId={(home ?? main).id}
           noteId={central?.id ?? null}
           thread="home"
-          label={`Home · goes to ${(home ?? main).name} unless line 1 names a folder or note`}
+          label={`Saves to ${(home ?? main).name} · tap + to make a folder, note, list or reminder`}
           folders={folders}
           empty={<HomeHelp />}
         />
@@ -489,13 +491,34 @@ function FirstSync() {
 function HomeHelp() {
   return (
     <div className="help">
-      <p><b>Line 1 says where, the rest is the note.</b></p>
-      <p><code>#ideas</code> new folder · <code>work #q1</code> folder inside work</p>
-      <p><code>*shopping</code> new note in main · <code>work *plan</code> note in work</p>
-      <p><code>ideas</code> + more lines adds to that folder · <code>work plan</code> adds to a note</p>
-      <p>Anything else goes into your home folder (main unless changed in Settings).</p>
-      <p>Lines starting with <code>-</code> make a checklist (it asks for a list name).</p>
+      <p><b>Write anything below and send it.</b> It’s saved in your main folder.</p>
+      <p>Tap <b>+</b> to make a folder, a note, a checklist, a date or reminder, a whiteboard, or to add photos.</p>
+      <p>Folders, Calendar, Links and Friends are along the bottom (on a computer, down the side).</p>
+      <p><b>Hold</b> anything (a message, folder, note or event) for more options.</p>
     </div>
+  );
+}
+
+/** The typing shortcuts, for people who like them (and for texting Kitt). */
+export function ShortcutsSection() {
+  return (
+    <section>
+      <h4>Typing shortcuts</h4>
+      <p className="muted small">Everything here also has a button. These are quicker if you like typing, and they’re how texting Kitt works.</p>
+      <details className="shortcuts">
+        <summary>Show the shortcuts</summary>
+        <div className="help">
+          <p>In the home chat, <b>line 1 says where</b>; the rest is what you’re saving.</p>
+          <p><code>#ideas</code> new folder · <code>work #q1</code> folder inside work</p>
+          <p><code>*shopping</code> new note in main · <code>work *plan</code> note in work</p>
+          <p><code>ideas</code> on line 1 adds the rest to that folder · <code>work plan</code> adds to that note</p>
+          <p>Lines starting with <code>-</code> make a checklist.</p>
+          <p><code>@fri 7pm</code> adds a date · <code>@12/25 yearly remind</code> · <code>@tomorrow 8am daily for 5 days remind</code></p>
+          <p>Inside a message, <code>#</code>, <code>*</code> or <code>@</code> after a space links a folder, note or day.</p>
+          <p>Inside a note: <code>~</code> starts a new version; <code>&lt;</code> and <code>&gt;</code> move between versions; <code>+</code> adds to the bubble you picked.</p>
+        </div>
+      </details>
+    </section>
   );
 }
 
@@ -599,7 +622,7 @@ export function FoldersTab() {
       <header className="top">
         <h1>Folders</h1>
         <SyncDot />
-        <button className="icon-btn" aria-label="New folder" onClick={add}><Icon name="plus" /></button>
+        <button className="btn small primary" data-tour="new-folder" onClick={add}>+ New folder</button>
         <NavButton />
       </header>
       <div className="scroll">
@@ -716,7 +739,7 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
               <SubfolderChip key={f.id} folder={f} onTap={() => ui.push({ name: 'folder', id: f.id })} onHold={() => folderMenu(f, folders)} />
             ))}
             <button className="subfolder-chip add" onClick={newSub} aria-label="New sub-folder">
-              <Icon name="plus" size={16} /> Folder
+              <Icon name="plus" size={16} /> New folder
             </button>
           </div>
           <StickyGrid
@@ -726,7 +749,7 @@ export function FolderScreen({ id, mode: startMode }: { id: string; mode?: Folde
             onMenu={(n) => noteMenu(n, folders)}
             onAdd={newNote}
           />
-          {stickies.length === 0 && <p className="muted small center">No notes yet. Tap + to add one, or switch to Chat to write in this folder.</p>}
+          {stickies.length === 0 && <p className="muted small center">No notes yet. Tap <b>New note</b> to add one, or switch to Chat to write in this folder.</p>}
         </div>
       ) : (
         <div className="folder-chat-view" key="chat">
@@ -1045,6 +1068,8 @@ export function SettingsScreen() {
           </select>
         </section>
 
+        <TutorialSection />
+        <ShortcutsSection />
         <StorageSection />
         <NotificationSettings />
         <BackupSection />

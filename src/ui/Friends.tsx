@@ -102,7 +102,7 @@ export function FriendsScreen() {
         <NavButton />
       </header>
       <div className="scroll friends">
-        <form className="add-friend" onSubmit={add}>
+        <form className="add-friend" data-tour="add-friend" onSubmit={add}>
           <input className="field" placeholder="Add a friend by username" autoCapitalize="none" autoCorrect="off" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn primary" disabled={busy || !name.trim()}>Add</button>
         </form>

@@ -84,7 +84,7 @@ export function LinksScreen({ folderId }: { folderId?: string | null }) {
         <NavButton />
       </header>
       <div className="composer-tools links-tools">
-        <button className="chip-btn" onClick={newLink}><Icon name="links" /> New link</button>
+        <button className="chip-btn" data-tour="new-link" onClick={newLink}><Icon name="links" /> New link</button>
         <button className="chip-btn" onClick={newFolder}><Icon name="folder" /> New folder</button>
       </div>
       <div className="scroll link-list">

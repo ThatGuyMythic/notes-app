@@ -12,6 +12,7 @@ import { NavProvider, Sidebar, BottomBar } from './nav';
 import { FolderScreen, FoldersTab, HomeScreen, NoteScreen, SettingsScreen } from './Screens';
 import { FriendsScreen } from './Friends';
 import { useUi } from './ui';
+import { TourOverlay } from './Tour';
 
 const BASES = {
   gray: { light: ['#f2f3f5', '#ffffff', '#e6e8eb', '#1d2127', '#6b7280'], dark: ['#15171a', '#1f2226', '#2a2e33', '#eceef1', '#9aa1ab'] },
@@ -143,6 +144,7 @@ export function Shell() {
         </div>
       )}
       <StuckBar />
+      <TourOverlay />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}
       </div>

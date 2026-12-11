@@ -1,3 +1,4 @@
+import re
 # Pretend the keyboard takes the bottom 340px (as the app sees it) and check every
 # text box that opens is above it.
 import time
@@ -25,7 +26,7 @@ with sync_playwright() as p:
         visible_above(pg,'.composer textarea','composer')
         box=pg.locator('.composer textarea'); box.fill('#trip'); box.press('Enter'); pg.wait_for_timeout(500)
         box.fill('trip *plan\nhello'); box.press('Enter'); pg.wait_for_timeout(500)
-        pg.locator('.chip-btn', has_text='Folder').click(); visible_above(pg,'.name-box input.field','new folder box'); pg.keyboard.press('Escape')
+        pg.locator('[data-tour="create"]').click(); pg.wait_for_timeout(300); pg.locator('.sheet button').filter(has_text=re.compile('^Folder')).click(); visible_above(pg,'.name-box input.field','new folder box'); pg.keyboard.press('Escape')
         pg.evaluate("document.activeElement && document.activeElement.blur()")
         pg.get_by_role('button', name='Open menu').click(); pg.locator('.nav-menu button', has_text='Folders').click(); pg.wait_for_timeout(600)
         pg.locator('.folder-tile', has_text='trip').click(button='right'); pg.wait_for_timeout(300); pg.locator('.sheet button', has_text='Rename').click()

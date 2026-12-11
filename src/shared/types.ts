@@ -162,6 +162,8 @@ export interface Prefs {
   pins?: Pin[];
   /** Sticky order per folder, set by dragging on desktop (folderId -> note ids). */
   stickyOrder?: Record<string, string[]>;
+  /** The first-time tutorial banner was started or closed. */
+  tutorialSeen?: boolean;
 }
 
 export interface NoteDate {

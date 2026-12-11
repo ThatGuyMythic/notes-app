@@ -1,3 +1,4 @@
+import re
 # Stage 6 checks: whiteboard (create, draw, autosave, thumbnail, search) and Links tab.
 import time, subprocess
 from playwright.sync_api import sync_playwright
@@ -11,7 +12,7 @@ with sync_playwright() as p:
         page.get_by_placeholder('Email').fill(f'w{s}@example.com'); page.get_by_placeholder('Password').fill('password123')
         page.get_by_placeholder('Username (friends add you by this)').fill(f'w{s}'); page.locator('form button.primary').click()
         page.wait_for_selector('.composer textarea'); page.wait_for_timeout(1200)
-        page.locator('.chip-btn', has_text='Whiteboard').click(); page.wait_for_timeout(300)
+        page.locator('[data-tour="create"]').click(); page.wait_for_timeout(300); page.locator('.sheet button').filter(has_text=re.compile('^Whiteboard')).click(); page.wait_for_timeout(300)
         page.locator('.name-box input.field').fill('sketch'); page.locator('.name-box input.field').press('Enter')
         page.wait_for_selector('.excalidraw', timeout=30000); page.wait_for_timeout(1500)
         canvas=page.locator('canvas.interactive').first; bb=canvas.bounding_box()

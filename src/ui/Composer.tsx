@@ -7,14 +7,14 @@ import type { LinkDraft } from '../shared/links';
 import { folderPath } from '../shared/resolver';
 import type { Folder, Note, Side } from '../shared/types';
 import { localToday } from './Calendar';
-import { createWhiteboard, toast } from '../lib/app';
+import { createFolder, createNote, createWhiteboard, toast } from '../lib/app';
 import { useUi } from './ui';
 import { formatBytes, mediaType } from '../lib/media/plan';
 import { Icon } from './Icon';
 
 type Box =
-  | { kind: 'folder'; name: string; parentId: string | null }
-  | { kind: 'note'; name: string; folderId: string }
+  | { kind: 'folder'; name: string; parentId: string | null; now?: boolean }
+  | { kind: 'note'; name: string; folderId: string; now?: boolean }
   | { kind: 'board'; name: string; folderId: string }
   | { kind: 'list'; name: string; line: number; replaceLine: boolean }
   /** "#" typed inside a sentence: link to a folder (made if new) */
@@ -130,6 +130,30 @@ export function Composer(p: ComposerProps) {
   }
   function openBoardBox() {
     setBox({ kind: 'board', name: '', folderId: p.folderId });
+  }
+  /** A checklist: asks for its name, then the typing box is ready for the first item. */
+  function openChecklist() {
+    const lines = text ? text.split('\n') : [];
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    lines.push('-');
+    setText(lines.join('\n'));
+    setBox({ kind: 'list', name: '', line: lines.length - 1, replaceLine: false });
+  }
+  /** A date or reminder on its own line (the message you type goes with it). */
+  function openDate() {
+    const base = text && !text.endsWith('\n') ? `${text}\n` : text;
+    setText(base);
+    setBox({ kind: 'date', text: '', at: base.length, line: true, repeat: '', ends: 'never', endN: '5', endDate: '', remind: false });
+  }
+  function openCreate() {
+    ui.actions('Create', [
+      { label: 'Photo or video', hint: 'From your phone or computer', run: () => fileInput.current?.click() },
+      { label: 'Checklist', hint: 'A list you can tick off', run: openChecklist },
+      { label: 'Date or reminder', hint: 'Shows on the calendar; can repeat', run: openDate },
+      { label: 'Note', hint: 'A page of its own, inside a folder', run: () => setBox({ kind: 'note', name: '', folderId: p.folderId, now: true }) },
+      { label: 'Folder', hint: p.mode === 'home' ? 'Keeps notes together' : 'Inside this one', run: () => setBox({ kind: 'folder', name: '', parentId: p.mode === 'home' ? null : p.folderId, now: true }) },
+      { label: 'Whiteboard', hint: 'Draw and place sticky notes', run: openBoardBox },
+    ]);
   }
 
   function onChange(value: string) {
@@ -249,6 +273,21 @@ export function Composer(p: ComposerProps) {
       setText(v);
       setBox(null);
       focusEnd(v);
+      return;
+    }
+    // from the + menu: made right away (a new note opens, ready to write in)
+    if ((box.kind === 'folder' || box.kind === 'note') && box.now) {
+      if (box.kind === 'folder') {
+        const err = await createFolder(name, box.parentId);
+        if (err) return toast(err);
+        setBox(null);
+        toast(`Made folder “${name}”.`);
+      } else {
+        const r = await createNote(box.folderId, name);
+        if (r.error) return toast(r.error);
+        setBox(null);
+        ui.push({ name: 'note', id: r.id! });
+      }
       return;
     }
     let line1: string;
@@ -387,9 +426,6 @@ export function Composer(p: ComposerProps) {
             <Icon name="home" /> Home
           </button>
         )}
-        <button className="chip-btn" onClick={openFolderBox}><Icon name="folder" /> Folder</button>
-        <button className="chip-btn" onClick={openNoteBox}><Icon name="note" /> Note</button>
-        <button className="chip-btn" onClick={openBoardBox}><Icon name="board" /> Whiteboard</button>
       </div>
       <div className="mode-label">
         <span>{label}</span>
@@ -410,7 +446,7 @@ export function Composer(p: ComposerProps) {
           ))}
         </div>
       )}
-      <div className="composer">
+      <div className="composer" data-tour="composer">
         <input
           ref={fileInput}
           type="file"
@@ -422,14 +458,14 @@ export function Composer(p: ComposerProps) {
             e.target.value = '';
           }}
         />
-        <button className="icon-btn attach" aria-label="Add photos or videos" title="Add photos or videos" onClick={() => fileInput.current?.click()} onMouseDown={(e) => e.preventDefault()}>
-          <Icon name="attach" />
+        <button className="icon-btn attach create-btn" data-tour="create" aria-label="Create" title="Create: folder, note, checklist, date, whiteboard, photo" onClick={openCreate} onMouseDown={(e) => e.preventDefault()}>
+          <Icon name="plus" />
         </button>
         <textarea
           ref={ta}
           rows={1}
           value={text}
-          placeholder={picked.length ? 'Add a caption…' : p.mode === 'home' ? 'Name, #folder or *note…' : p.placeholder ?? 'Message'}
+          placeholder={picked.length ? 'Add a caption…' : p.mode === 'home' ? 'Write anything…' : p.placeholder ?? 'Message'}
           onPaste={(e) => {
             if (e.clipboardData.files.length) {
               e.preventDefault();

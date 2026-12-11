@@ -13,6 +13,7 @@ import { Icon } from './Icon';
 import { NavButton } from './nav';
 import { useHold } from './hooks';
 import { Sheet, useUi } from './ui';
+import { EditDateSheet, NewEventSheet } from './DateForm';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEK = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -44,6 +45,8 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
   });
   const [mode, setMode] = useState<'dates' | 'created'>('dates');
   const [copying, setCopying] = useState<NoteDate | null>(null);
+  const [editing, setEditing] = useState<NoteDate | null>(null);
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (openDay) {
       setSelected(openDay);
@@ -181,16 +184,19 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
           </div>
         </div>
         <div className="cal-list">
-          <h3>
-            {(() => {
-              const { y, m, d } = parseYmd(selected);
-              const wd = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { weekday: 'long', timeZone: 'UTC' });
-              return `${wd}, ${MONTHS[m - 1]} ${d}${y !== parseYmd(today).y ? `, ${y}` : ''}`;
-            })()}
-          </h3>
+          <div className="cal-day-head">
+            <h3>
+              {(() => {
+                const { y, m, d } = parseYmd(selected);
+                const wd = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { weekday: 'long', timeZone: 'UTC' });
+                return `${wd}, ${MONTHS[m - 1]} ${d}${y !== parseYmd(today).y ? `, ${y}` : ''}`;
+              })()}
+            </h3>
+            <button className="btn small primary" data-tour="new-event" onClick={() => setAdding(true)}>+ New event</button>
+          </div>
           {mode === 'dates' &&
             (list.length === 0 ? (
-              <p className="muted small">Nothing on this day. Add a date to a note with a line like <b>@{fmtShort(selected)}</b>.</p>
+              <p className="muted small">Nothing on this day. Tap <b>+ New event</b> to add one. Hold an event to edit it or put it on other days.</p>
             ) : (
               <ul className="cal-items">
                 {list
@@ -202,6 +208,7 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
                         onHold={() =>
                           ui.actions(describeDate(x.date, today), [
                             { label: 'Open', run: () => open(x.note, x.date.version_id) },
+                            { label: 'Edit', hint: 'Day, time, repeat, reminder', run: () => setEditing(x.date) },
                             { label: 'Add to other dates', hint: 'Pick as many days as you want', run: () => setCopying(x.date) },
                           ])
                         }
@@ -223,6 +230,8 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
                   ))}
               </ul>
             ))}
+          {editing && <EditDateSheet key={editing.id} date={editing} onClose={() => setEditing(null)} />}
+          {adding && <NewEventSheet day={selected} onClose={() => setAdding(false)} />}
           {copying && createPortal(
             <DaysPicker
               date={copying}

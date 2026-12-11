@@ -8,7 +8,7 @@ import { loadViewFolders, type ViewFolder } from '../lib/folders';
 export const DEFAULT_PREFS: Required<Prefs> = {
   theme: 'system', accent: '#5aa9e6', base: 'gray', autoOpenFolderId: null,
   uploadLimitMb: 500, imageQuality: 'standard', storageBudgetGb: 10, stickyOrder: {}, pins: [],
-  notify: {}, timezone: '',
+  notify: {}, timezone: '', tutorialSeen: false,
 };
 
 export function usePrefs(): Required<Prefs> {
