@@ -6,6 +6,7 @@ with the owner). Stage 10, the texting number, and screenshot/video transcripts 
 **Reviewing or taking over the code?** Start with [docs/HANDOFF.md](docs/HANDOFF.md)
 (how it's built, run and deployed, and where secrets live) and
 [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) (scope and known issues).
+What's planned next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 The spec lives with the owner; this repo follows its stage plan.
 
