@@ -879,3 +879,6 @@ html[data-pale-accent] .pick-day.orig { box-shadow: inset 0 0 0 2px var(--accent
 .bubble-row.right:has(> .bubble-source) { align-items: flex-end; }
 .bubble-row.left:has(> .bubble-source) { align-items: flex-start; }
 .bubble-row .bubble-source { margin: 2px 8px 2px; }
+
+/* the old address's "Kitt has moved" page */
+.moved a.btn { text-decoration: none; text-align: center; }

@@ -3,6 +3,7 @@ import { backend, endSession, signInExpired, startSession, wireSyncTriggers } fr
 import { getMeta, requestPersistence } from '../lib/db';
 import { Shell } from './Shell';
 import { UiProvider } from './ui';
+import { MovedScreen, ON_OLD_ADDRESS } from './Moved';
 
 // arrived from a "set a new password" email link (read before the sign-in library tidies the address)
 const ARRIVED_TO_RESET =
@@ -41,6 +42,7 @@ export function App() {
 
   if (!backend.configured) return <NotConfigured />;
   if (!ready) return <div className="splash" />;
+  if (ON_OLD_ADDRESS) return <MovedScreen signedIn={!!user} />;
   if (!user) return <AuthScreen expired={expired || signInExpired} />;
   if (resetting) return <NewPasswordScreen onDone={() => { setResetting(false); history.replaceState(null, '', '/'); }} />;
   return (
