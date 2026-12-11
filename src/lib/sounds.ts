@@ -7,9 +7,9 @@ export type SoundName = 'pop' | 'swoosh' | 'chime' | 'bubble' | 'ding' | 'marimb
 export type SoundEvent = 'send' | 'receive' | 'tap';
 
 export const SOUND_CHOICES: Record<SoundEvent, [SoundName, string][]> = {
-  send: [['swoosh', 'Swoosh'], ['pop', 'Pop'], ['bubble', 'Bubble'], ['click', 'Click'], ['none', 'None']],
-  receive: [['chime', 'Chime'], ['ding', 'Ding'], ['marimba', 'Marimba'], ['bubble', 'Bubble'], ['pop', 'Pop'], ['none', 'None']],
-  tap: [['tick', 'Tick'], ['soft', 'Soft tap'], ['click', 'Click'], ['pop', 'Pop'], ['none', 'None']],
+  send: [['pop', 'Pop'], ['swoosh', 'Swoosh'], ['bubble', 'Bubble'], ['click', 'Click'], ['none', 'None']],
+  receive: [['ding', 'Ding'], ['chime', 'Chime'], ['marimba', 'Marimba'], ['bubble', 'Bubble'], ['pop', 'Pop'], ['none', 'None']],
+  tap: [['click', 'Click'], ['tick', 'Tick'], ['soft', 'Soft tap'], ['pop', 'Pop'], ['none', 'None']],
 };
 
 export interface SoundPrefs {
@@ -27,7 +27,7 @@ export interface SoundPrefs {
   volume: number;
 }
 
-export const DEFAULT_SOUNDS: SoundPrefs = { texting: true, buttons: true, send: 'swoosh', receive: 'chime', tap: 'tick', volume: 60 };
+export const DEFAULT_SOUNDS: SoundPrefs = { texting: true, buttons: true, send: 'pop', receive: 'ding', tap: 'click', volume: 60 };
 
 let ctx: AudioContext | null = null;
 let prefs: SoundPrefs = DEFAULT_SOUNDS;
