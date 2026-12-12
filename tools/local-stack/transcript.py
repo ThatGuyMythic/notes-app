@@ -39,14 +39,14 @@ with sync_playwright() as p:
         t = time.time()
         page.wait_for_selector('.transcript-list, .sheet .hint:has-text("No text")', timeout=240000)
         rows = page.locator('.transcript-row')
-        got = [(rows.nth(i).get_attribute('class').split()[-1], rows.nth(i).locator('.transcript-bubble').inner_text()) for i in range(rows.count())]
+        got = [(rows.nth(i).get_attribute('class').split()[-1], rows.nth(i).locator('.transcript-bubble, .transcript-date').first.inner_text()) for i in range(rows.count())]
         print(f'== {name}: {round(time.time()-t,1)}s | {page.locator(".sheet .hint").first.inner_text()[:70]}')
         for side, text in got: print(f'   {side:5} {text}')
         page.screenshot(path=f'/tmp/transcript_{name.split(".")[0]}_{SIZE}.png')
         if name == 'chat_light.png':
             with page.expect_download() as dl: page.get_by_role('button', name='Download .txt').click()
             d = dl.value; path = d.path(); body = open(path, encoding='utf-8').read()
-            print('   download:', d.suggested_filename, '|', body.splitlines()[:2], '| lines:', len(body.splitlines()))
+            print('   download:', d.suggested_filename, '|', body.splitlines()[:6], '| lines:', len(body.splitlines()))
             page.get_by_role('button', name='Make a note').click(); page.wait_for_timeout(400)
             f = page.locator('.sheet input').last; print('   suggested name:', f.input_value()); f.press('Enter'); page.wait_for_timeout(2500)
             print('   opened:', page.locator('header h1').first.inner_text(), '| bubbles:', [(('right' if 'right' in (c or '') else 'left')) for c in page.locator('.bubble-row').evaluate_all('els => els.map(e => e.className)')])
@@ -56,7 +56,7 @@ with sync_playwright() as p:
             page.get_by_role('button', name='Note options').click(); page.wait_for_timeout(400)
             with page.expect_download() as dl: page.get_by_role('button', name='Download .txt').click()
             body = open(dl.value.path(), encoding='utf-8').read()
-            print('   note download:', dl.value.suggested_filename, '|', body.splitlines()[:2])
+            print('   note download:', dl.value.suggested_filename, '|', body.splitlines()[:6])
             page.evaluate("document.activeElement && document.activeElement.blur()")
             page.locator('.composer-tools button', has_text='Home').first.click(); page.wait_for_timeout(800)
         else:

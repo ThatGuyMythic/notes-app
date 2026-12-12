@@ -494,6 +494,12 @@ export async function createNote(folderId: string, title: string) {
  * transcript of a chat), each line says who: the name from "Chat with …" (or "Them") on the
  * left, "Me" on the right; in a shared folder, each person's name.
  */
+/** The name I go by (for transcripts): my display name, else my username. */
+export async function myName(): Promise<string> {
+  const me = userId ? await db.profiles.get(userId) : undefined;
+  return me?.display_name?.trim() || me?.username || 'Me';
+}
+
 export async function downloadNoteText(noteId: string) {
   const note = await db.notes.get(noteId);
   if (!note) return 'Note not found.';
@@ -505,7 +511,9 @@ export async function downloadNoteText(noteId: string) {
   const people = new Map((await db.profiles.toArray()).map((p) => [p.id, p.display_name || p.username]));
   const sides = new Set(entries.map((e) => e.side));
   const them = /^chat with (.+)$/i.exec(note.title ?? '')?.[1]?.trim() || 'Them';
-  const lines: string[] = [];
+  const me = await myName();
+  const { transcriptText, saveTextFile, isDateMark } = await import('./transcript/text');
+  const msgs: { side: 'left' | 'right'; text: string; who: string }[] = [];
   for (const e of entries) {
     let text = plainText(e.body, false);
     if (e.type === 'checklist') {
@@ -513,20 +521,16 @@ export async function downloadNoteText(noteId: string) {
       text = [text, ...items.map((i) => `${i.done ? '[x]' : '[ ]'} ${i.text}`)].join('\n');
     }
     if (e.type === 'media' && !text) text = '[photo or video]';
-    const who =
-      authors.size > 1 ? `${e.author_id === env().userId ? 'Me' : people.get(e.author_id) ?? 'Someone'}: `
-      : sides.size > 1 ? `${e.side === 'left' ? them : 'Me'}: `
-      : '';
-    lines.push(who + text);
+    const who = authors.size > 1 ? (e.author_id === env().userId ? me : people.get(e.author_id) ?? 'Someone') : e.side === 'left' ? them : me;
+    msgs.push({ side: e.side, text, who });
   }
   const name = (note.title || 'Note').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Note';
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
-  a.download = `${name}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  // a conversation (two sides, or several people): each message under its person's name
+  const conversation = authors.size > 1 || sides.size > 1 || msgs.some((m) => isDateMark(m.text));
+  const text = conversation
+    ? msgs.map((m) => (isDateMark(m.text) ? transcriptText([m], { conversation: true, them, me }).trim() : `${m.who}\n${m.text}`)).join('\n\n') + '\n'
+    : msgs.map((m) => m.text).join('\n') + '\n';
+  saveTextFile(name, text);
   return null;
 }
 
@@ -534,7 +538,8 @@ export async function downloadNoteText(noteId: string) {
  * A note made from a transcript: one bubble per message, on the side it was on screen
  * (the other person on the left, you on the right). A taken name gets a number.
  */
-export async function makeTranscriptNote(folderId: string, title: string, messages: { side: 'left' | 'right'; text: string }[]) {
+export async function makeTranscriptNote(folderId: string, title: string, messages: { side: 'left' | 'right' | 'center'; text: string; kind?: 'date' | 'media' }[]) {
+  const { dateMark } = await import('./transcript/text');
   const { folders, notes } = await own();
   let name = title.trim() || 'Transcript';
   for (let n = 2; noteTitleProblem(name, folderId, folders, notes); n++) {
@@ -550,7 +555,8 @@ export async function makeTranscriptNote(folderId: string, title: string, messag
       return {
         t: 'entries' as const,
         op: 'insert' as const,
-        row: { id: uuid(), version_id: made.versionId, author_id: env().userId, side: m.side, type: 'text', body: m.text.trim(), created_at: at, edited_at: null, updated_at: at },
+        // (a day line is kept marked, on my side: notes have two sides)
+        row: { id: uuid(), version_id: made.versionId, author_id: env().userId, side: m.side === 'left' ? 'left' : 'right', type: 'text', body: m.kind === 'date' ? dateMark(m.text.trim()) : m.text.trim(), created_at: at, edited_at: null, updated_at: at },
       };
     });
   await run([...made.ops, ...ops]);

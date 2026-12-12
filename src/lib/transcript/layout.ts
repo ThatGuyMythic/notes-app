@@ -30,6 +30,8 @@ export interface TranscriptMsg {
   confidence?: number;
   /** every reading of this message so far (a recording shows it in several frames) */
   readings?: { text: string; confidence: number }[];
+  /** a day line between messages, or a picture/link that can't be read */
+  kind?: 'date' | 'media';
 }
 
 export interface Transcript {

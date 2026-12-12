@@ -22,6 +22,8 @@ export interface TranscriptJob {
   /** where it got to: which item, and how far into a video */
   item: number;
   videoT?: number;
+  /** which reader a half-read video was being read by */
+  reader?: 'chat' | 'general';
   /** the person has seen the finished result */
   seen?: boolean;
 }
@@ -108,6 +110,11 @@ async function tellDone(text: string) {
 async function sourceOf(m: Media): Promise<Blob | null> {
   const { media } = await import('../app');
   if (m.type === 'video') return media.originalBlob(m);
+  // the original (sharpest) when it's a kind every browser can open, else the large copy
+  if (/^image\/(png|jpeg|webp)$/.test(m.mime)) {
+    const orig = await media.originalBlob(m).catch(() => null);
+    if (orig) return orig;
+  }
   const url = (await media.displaySrc(m, 'large')) ?? (await media.originalSrc(m));
   if (!url) return null;
   try {
@@ -124,6 +131,7 @@ async function run() {
   void holdAwake(true);
   try {
     const { readImage, readVideo } = await import('./read');
+    const { readChatImage, readChatVideo, joinPieces } = await import('./chat');
     const items = (await db.media.bulkGet(job.mediaIds)).filter(Boolean) as Media[];
     if (items.length === 0) throw new Error('That photo or video was deleted.');
     for (let i = job.item; i < items.length; i++) {
@@ -133,19 +141,36 @@ async function run() {
         !signal.aborted && set({ done: (i + p.done) / n, label: n > 1 ? `${p.label} — ${i + 1} of ${n}` : p.label });
       const blob = await sourceOf(m);
       if (!blob) throw new Error('This photo or video isn’t on this device yet. Try again when you’re online.');
-      let t: Transcript;
+      let t: Transcript | null = null;
+      // when it was sent: "Yesterday", "Monday" and bare times on screen count from then
+      const today = new Date(m.created_at || Date.now());
       if (m.type === 'video') {
         const before = job.messages;
-        t = await readVideo(blob, progress, signal, job.videoT !== undefined ? { t: job.videoT, messages: [] } : undefined, (p) => {
-          // saved as it goes: everything read so far, and where in the video it got to
-          set({ videoT: p.t, messages: mergeFrame(before, p.messages) });
-        });
-        // the video's own messages, stitched onto what came before it
-        const merged = mergeFrame(before, t.messages);
-        set({ messages: merged, videoT: undefined });
+        // a chat recording is read bubble by bubble; anything else by the general reader
+        if (job.reader !== 'general') {
+          t = await readChatVideo(blob, today, progress, signal, job.videoT ?? 0, (p) => {
+            set({ videoT: p.t, reader: 'chat', messages: joinPieces(before, p.messages) });
+          });
+          if (t) set({ messages: joinPieces(before, t.messages), videoT: undefined, reader: undefined });
+        }
+        if (!t) {
+          set({ reader: 'general' });
+          t = await readVideo(blob, progress, signal, job.videoT !== undefined ? { t: job.videoT, messages: [] } : undefined, (p) => {
+            // saved as it goes: everything read so far, and where in the video it got to
+            set({ videoT: p.t, messages: mergeFrame(before, p.messages) });
+          });
+          // the video's own messages, stitched onto what came before it
+          const merged = mergeFrame(before, t.messages);
+          set({ messages: merged, videoT: undefined, reader: undefined });
+          t = { ...t, title: undefined };
+        }
       } else {
-        t = await readImage(blob, progress);
-        set({ messages: mergeFrame(job.messages, t.messages) });
+        t = await readChatImage(blob, today, progress);
+        if (t) set({ messages: joinPieces(job.messages, t.messages) });
+        else {
+          t = await readImage(blob, progress);
+          set({ messages: mergeFrame(job.messages, t.messages) });
+        }
       }
       set({
         item: i + 1,
@@ -153,7 +178,7 @@ async function run() {
         title: job.title ?? t.title,
       });
     }
-    const final = job.messages.filter((x) => job!.kind !== 'conversation' || x.side !== 'center');
+    const final = job.messages.filter((x) => job!.kind !== 'conversation' || x.side !== 'center' || x.kind === 'date');
     set({ status: 'done', done: 1, label: 'Done', messages: final, seen: false });
     void tellDone(`${final.length} message${final.length === 1 ? '' : 's'} read. Open Kitt to look it over.`);
   } catch (e) {

@@ -5,14 +5,21 @@
 <pre id="out"></pre>
 <script type="module">
   import { readImage, readVideo } from '/src/lib/transcript/read.ts';
+  import { readChatImage, readChatVideo } from '/src/lib/transcript/chat.ts';
+  const chat = new URLSearchParams(location.search).has('chat');
   document.getElementById('f').onchange = async (e) => {
     const file = e.target.files[0];
     const t0 = performance.now();
     const log = [];
-    const res = file.type.startsWith('video')
-      ? await readVideo(file, (p) => log.push(p.label))
-      : await readImage(file, (p) => log.push(p.label));
-    window.__result = { ms: Math.round(performance.now() - t0), result: res, stats: window.__ocrStats ?? null, last: log[log.length - 1] };
+    const today = new Date(file.lastModified);
+    let res;
+    try {
+      res = chat
+        ? file.type.startsWith('video') ? await readChatVideo(file, today, (p) => (window.__label = p.label)) : await readChatImage(file, today, (p) => log.push(p.label))
+        : file.type.startsWith('video') ? await readVideo(file, (p) => log.push(p.label)) : await readImage(file, (p) => log.push(p.label));
+    } catch (e) { res = { kind: 'error', messages: [{ side: 'center', text: String(e && e.stack || e) }] }; }
+    if (!res) res = { kind: 'not a chat', messages: [] };
+    window.__result = { ms: Math.round(performance.now() - t0), result: res, stats: window.__chatStats ?? window.__ocrStats ?? null, labels: window.__labels, odd: window.__odd, last: log[log.length - 1] };
   };
 </script>
 </body></html>

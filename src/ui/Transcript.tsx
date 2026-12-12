@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { makeTranscriptNote, toast } from '../lib/app';
+import { makeTranscriptNote, myName, toast } from '../lib/app';
+import { saveTextFile, transcriptText } from '../lib/transcript/text';
 import type { TranscriptMsg } from '../lib/transcript/layout';
 import {
   continueTranscript, editTranscript, finishTranscript, isViewing, markSeen, setViewing, startTranscript, stopTranscript, transcriptJob,
@@ -7,7 +8,7 @@ import {
 import type { Media } from '../shared/types';
 import { Sheet, useUi } from './ui';
 
-type Side = 'left' | 'right';
+type Side = 'left' | 'right' | 'center';
 
 export function useTranscriptJob() {
   const job = useSyncExternalStore(transcriptJob.subscribe, transcriptJob.get);
@@ -37,7 +38,11 @@ export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOp
   const { job } = useTranscriptJob();
   const [msgs, setMsgs] = useState<(TranscriptMsg & { side: Side })[]>([]);
   const [busy, setBusy] = useState(false);
+  const [me, setMe] = useState('Me');
   const done = job?.status === 'done';
+  useEffect(() => {
+    void myName().then(setMe);
+  }, []);
 
   useEffect(() => {
     setViewing(true);
@@ -46,7 +51,13 @@ export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOp
   useEffect(() => {
     if (!done || !job) return;
     markSeen();
-    setMsgs(job.messages.map((x) => ({ side: job.kind === 'conversation' && x.side === 'left' ? 'left' : 'right', text: x.text })));
+    setMsgs(
+      job.messages.map((x) => ({
+        side: x.kind === 'date' ? 'center' : job.kind === 'conversation' && x.side === 'left' ? 'left' : 'right',
+        text: x.text,
+        ...(x.kind ? { kind: x.kind } : {}),
+      })),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done]);
   const update = (next: (TranscriptMsg & { side: Side })[]) => {
@@ -55,18 +66,13 @@ export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOp
   };
 
   const conversation = job?.kind === 'conversation';
-  const who = (side: Side) => (side === 'left' ? job?.title ?? 'Them' : 'Me');
-  const text = () => msgs.map((m) => (conversation ? `${who(m.side)}: ${m.text}` : m.text)).join('\n');
+  const text = () => transcriptText(msgs, { conversation, them: job?.title ?? 'Them', me });
 
   function downloadTxt() {
-    const name = (job?.title ? `Chat with ${job.title}` : 'Transcript').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Transcript';
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text() + '\n'], { type: 'text/plain;charset=utf-8' }));
-    a.download = `${name} ${new Date().toISOString().slice(0, 10)}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    const name = job?.title ? `Chat with ${job.title}` : 'Transcript';
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    saveTextFile(`${name} ${day}`, text());
   }
 
   async function makeNote() {
@@ -132,10 +138,16 @@ export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOp
             {conversation ? `${job.title ?? 'The other person'} on the left, you on the right. Tap a message to fix it.` : 'Tap a line to fix it.'}
           </p>
           <div className="transcript-list">
-            {msgs.map((m, i) => (
+            {msgs.map((m, i) =>
+              m.side === 'center' ? (
+                <div key={i} className="transcript-row center">
+                  <span className="transcript-date">{m.text}</span>
+                  <button className="icon-btn small" aria-label="Take out" title="Take out" onClick={() => update(msgs.filter((_, j) => j !== i))}>×</button>
+                </div>
+              ) : (
               <div key={i} className={`transcript-row ${m.side}`}>
                 <button
-                  className="transcript-bubble"
+                  className={`transcript-bubble${m.kind === 'media' ? ' media' : ''}`}
                   onClick={async () => {
                     const t = await ui.prompt('Fix the text', m.text, 'Save');
                     if (t === null) return;
@@ -147,10 +159,11 @@ export function TranscriptSheet({ onClose, onOpenNote }: { onClose(): void; onOp
                   <button className="icon-btn small" aria-label="Take out" title="Take out" onClick={() => update(msgs.filter((_, j) => j !== i))}>×</button>
                 </span>
               </div>
-            ))}
+              ),
+            )}
           </div>
           <div className="row-buttons transcript-actions">
-            {conversation && <button className="btn" onClick={() => update(msgs.map((x) => ({ ...x, side: x.side === 'left' ? 'right' : 'left' })))}>Swap sides</button>}
+            {conversation && <button className="btn" onClick={() => update(msgs.map((x) => (x.side === 'center' ? x : { ...x, side: x.side === 'left' ? 'right' : 'left' })))}>Swap sides</button>}
             <button className="btn" onClick={() => void navigator.clipboard?.writeText(text()).then(() => toast('Copied.'))}>Copy text</button>
             <button className="btn" onClick={downloadTxt}>Download .txt</button>
             <button className="btn primary" disabled={busy} onClick={() => void makeNote()}>Make a note</button>

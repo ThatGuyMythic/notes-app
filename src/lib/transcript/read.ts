@@ -73,6 +73,28 @@ async function withWorker<T>(fn: (w: TWorker) => Promise<T>, onLoading?: (p: num
   }
 }
 
+/**
+ * Reads one prepared picture (dark text on white) as a block of text (psm 6) or one line (7).
+ * Gives the lines with how sure the reader was of each.
+ */
+export async function readBlock(c: HTMLCanvasElement, psm: '6' | '7' | '11' = '6', onLoading?: (p: number) => void) {
+  return withWorker(async (w) => {
+    await w.setParameters({ tessedit_pageseg_mode: psm });
+    try {
+      const r = await w.recognize(c, {}, { blocks: true });
+      const lines = (r.data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+      return lines.map((l) => ({ text: l.text.trim(), confidence: l.confidence, ...l.bbox }));
+    } finally {
+      await w.setParameters({ tessedit_pageseg_mode: '11' });
+    }
+  }, onLoading);
+}
+
+/** Readers ready (and how many). */
+export async function readersReady(onLoading?: (p: number) => void) {
+  return (await getPool(onLoading)).all.length;
+}
+
 /** Frees the readers' memory (they're big) when no transcript is being made. */
 export async function releaseReader() {
   const p = await poolP?.catch(() => null);
