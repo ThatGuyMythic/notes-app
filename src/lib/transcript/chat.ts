@@ -13,6 +13,7 @@ import type { Progress } from './read';
 
 export const UNREADABLE_IMAGE = '(unreadable sent image)';
 export const UNREADABLE_LINK = '(unreadable sent link)';
+export const UNREADABLE_VOICE = '(unreadable voice message)';
 const READ_SCALE = (globalThis as { __readScale?: number }).__readScale ?? 0.66;
 
 type RGB = [number, number, number];
@@ -27,9 +28,9 @@ function canvas(w: number, h: number) {
 
 /** The most common colour, and the most common one far from it (the writing). */
 function coloursOf(d: Uint8ClampedArray): { fill: RGB; ink: RGB } {
-  const count = (keep: (o: number) => boolean) => {
+  const count = (keep: (o: number) => boolean, none = 0) => {
     const m = new Map<number, number>();
-    let bk = 0;
+    let bk = none;
     let bn = 0;
     for (let o = 0; o < d.length; o += 12) {
       if (!keep(o)) continue;
@@ -48,9 +49,72 @@ function coloursOf(d: Uint8ClampedArray): { fill: RGB; ink: RGB } {
   // the writing: far from the bubble's colour, on the light side if the bubble is dark
   const ink = count((o) => {
     const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
-    return dist([d[o], d[o + 1], d[o + 2]], fill) > 70 && (fl < 128 ? l > fl : l < fl);
-  });
+    return dist([d[o], d[o + 1], d[o + 2]], fill) > 40 && (fl < 128 ? l > fl : l < fl);
+  }, fl < 128 ? 0x7fff : 0);
   return { fill, ink };
+}
+
+/** How far a colour is from the blend between two others (writing's soft edges lie on it). */
+function offLine(p: number[], a: RGB, b: RGB): number {
+  const v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] || 1;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1] + (p[2] - a[2]) * v[2]) / len));
+  return Math.max(Math.abs(p[0] - (a[0] + v[0] * t)), Math.abs(p[1] - (a[1] + v[1] * t)), Math.abs(p[2] - (a[2] + v[2] * t)));
+}
+
+/**
+ * A bubble's own colour, from just inside its left and right edges (a quoted message or a
+ * picture inside can cover more of it than the bubble colour itself), and its writing's.
+ */
+function bubbleColours(d: Uint8ClampedArray, w: number, h: number): { fill: RGB; ink: RGB } {
+  const m = new Map<number, number>();
+  let bk = -1;
+  let bn = 0;
+  // (from the lower part: a reply's quoted message sits at the top and can reach the edges).
+  // On each row, step in from the background at either side to just inside the bubble's edge.
+  const bg = [d[0], d[1], d[2]];
+  const at = (x: number, y: number) => (y * w + x) * 4;
+  for (let y = Math.round(h * 0.6); y < h * 0.95; y++)
+    for (const dir of [1, -1]) {
+      let x = dir === 1 ? 0 : w - 1;
+      let n = 0;
+      while (n < w / 4 && dist([d[at(x, y)], d[at(x, y) + 1], d[at(x, y) + 2]], bg) <= 16) {
+        x += dir;
+        n++;
+      }
+      if (n >= w / 4) continue;
+      x += dir * 3;
+      if (x < 0 || x >= w) continue;
+      const o = at(x, y);
+      const k = ((d[o] >> 3) << 10) | ((d[o + 1] >> 3) << 5) | (d[o + 2] >> 3);
+      const c = (m.get(k) ?? 0) + 1;
+      m.set(k, c);
+      if (c > bn) {
+        bn = c;
+        bk = k;
+      }
+    }
+  const all = coloursOf(d.subarray(Math.floor(h * 0.55) * w * 4));
+  if (bk < 0) return all;
+  const fill: RGB = [((bk >> 10) << 3) + 4, (((bk >> 5) & 31) << 3) + 4, ((bk & 31) << 3) + 4];
+  if (dist(fill, all.fill) < 12) return all;
+  // the writing: the commonest colour far from the bubble's, on the other side of light/dark
+  const fl = fill[0] * 0.3 + fill[1] * 0.59 + fill[2] * 0.11;
+  const ink = new Map<number, number>();
+  let ik = -1;
+  let iN = 0;
+  for (let o = 0; o < d.length; o += 12) {
+    const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
+    if (dist([d[o], d[o + 1], d[o + 2]], fill) <= 40 || (fl < 128 ? l <= fl : l >= fl)) continue;
+    const k = ((d[o] >> 3) << 10) | ((d[o + 1] >> 3) << 5) | (d[o + 2] >> 3);
+    const n = (ink.get(k) ?? 0) + 1;
+    ink.set(k, n);
+    if (n > iN) {
+      iN = n;
+      ik = k;
+    }
+  }
+  return { fill, ink: ik < 0 ? (fl < 128 ? [252, 252, 252] : [4, 4, 4]) : [((ik >> 10) << 3) + 4, (((ik >> 5) & 31) << 3) + 4, ((ik & 31) << 3) + 4] };
 }
 
 /**
@@ -66,33 +130,114 @@ function prepBubble(src0: HTMLCanvasElement): { c: HTMLCanvasElement; picture: b
   const h = src.height;
   const img = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h);
   const d = img.data;
-  const { fill, ink } = coloursOf(d);
+  const { fill, ink } = bubbleColours(d, w, h);
   // outside the bubble's rounded corners (and its tail) is background: make it bubble colour
   const outside = [d[0], d[1], d[2]];
   if (dist(outside, fill) > 20) {
+    // from every edge inwards: the background, then the soft rim between it and the bubble
+    // (a few pixels at most). Marked first, painted after, so the walks don't stop each other.
+    const paint = new Uint8Array(w * h);
+    const walk = (x: number, y: number, dx: number, dy: number, max: number) => {
+      for (let n = 0, rim = 0; x >= 0 && x < w && y >= 0 && y < h && n < max; x += dx, y += dy, n++) {
+        const i = y * w + x;
+        const px = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]];
+        if (dist(px, fill) < 30) break;
+        if (dist(px, outside) > 10 && (offLine(px, outside as RGB, fill) > 45 || ++rim > 6)) break;
+        paint[i] = 1;
+      }
+    };
     for (let y = 0; y < h; y++) {
-      for (const dir of [1, -1]) {
-        for (let x = dir === 1 ? 0 : w - 1, n = 0; x >= 0 && x < w && n < w / 3; x += dir, n++) {
-          const o = (y * w + x) * 4;
-          if (dist([d[o], d[o + 1], d[o + 2]], fill) < 30) break;
-          d[o] = fill[0];
-          d[o + 1] = fill[1];
-          d[o + 2] = fill[2];
+      walk(0, y, 1, 0, w / 3);
+      walk(w - 1, y, -1, 0, w / 3);
+    }
+    for (let x = 0; x < w; x++) {
+      walk(x, 0, 0, 1, h / 3);
+      walk(x, h - 1, 0, -1, h / 3);
+    }
+    for (let i = 0; i < w * h; i++)
+      if (paint[i]) {
+        d[i * 4] = fill[0];
+        d[i * 4 + 1] = fill[1];
+        d[i * 4 + 2] = fill[2];
+      }
+  }
+  // emoji, reaction hearts and thumbs: colourful, and neither bubble nor writing. Paint out
+  // the whole box around each one: its dark outline and mouth would read as letters ("Z", "2")
+  const cell = 4;
+  const cw = Math.ceil(w / cell);
+  const ch = Math.ceil(h / cell);
+  const hot = new Uint8Array(cw * ch);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const px = [d[o], d[o + 1], d[o + 2]];
+      const sat = Math.max(px[0], px[1], px[2]) - Math.min(px[0], px[1], px[2]);
+      if (sat > 60 && dist(px, fill) > 40 && dist(px, ink) > 60 && offLine(px, fill, ink) > 70) hot[((y / cell) | 0) * cw + ((x / cell) | 0)]++;
+    }
+  const seen = new Uint8Array(cw * ch);
+  for (let i = 0; i < cw * ch; i++) {
+    if (hot[i] < 4 || seen[i]) continue;
+    // one blob of colourful cells
+    let x0 = cw;
+    let y0 = ch;
+    let x1 = 0;
+    let y1 = 0;
+    let n = 0;
+    let lit = 0;
+    const stack = [i];
+    seen[i] = 1;
+    while (stack.length) {
+      const k = stack.pop()!;
+      const cx = k % cw;
+      const cy = (k / cw) | 0;
+      n++;
+      lit += hot[k];
+      x0 = Math.min(x0, cx);
+      x1 = Math.max(x1, cx);
+      y0 = Math.min(y0, cy);
+      y1 = Math.max(y1, cy);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+        const nk = ny * cw + nx;
+        if (!seen[nk] && hot[nk] >= 3) {
+          seen[nk] = 1;
+          stack.push(nk);
         }
       }
     }
+    if (n < 4) continue;
+    const bw = x1 - x0 + 1;
+    const bh = y1 - y0 + 1;
+    // an emoji is colourful all over; colour fringes from video compression are thin and scattered
+    if (lit < 25 || lit / (bw * bh * cell * cell) < 0.15) continue;
+    // emoji-sized only (the soft rim of a coloured bubble against the background is "colourful" too)
+    if (bw * cell > w * 0.25 || bh * cell > Math.max(h * 0.6, 80)) continue;
+    const mx = Math.ceil(bw * 0.25);
+    const my = Math.ceil(bh * 0.25);
+    const X0 = Math.max(0, (x0 - mx) * cell);
+    const X1 = Math.min(w, (x1 + 1 + mx) * cell);
+    const Y0 = Math.max(0, (y0 - my) * cell);
+    const Y1 = Math.min(h, (y1 + 1 + my) * cell);
+    for (let y = Y0; y < Y1; y++)
+      for (let x = X0; x < X1; x++) {
+        const o = (y * w + x) * 4;
+        d[o] = fill[0];
+        d[o + 1] = fill[1];
+        d[o + 2] = fill[2];
+      }
   }
-  // emoji, reaction hearts and thumbs: colourful, and neither bubble nor writing
-  for (let o = 0; o < d.length; o += 4) {
-    const px = [d[o], d[o + 1], d[o + 2]];
-    const sat = Math.max(px[0], px[1], px[2]) - Math.min(px[0], px[1], px[2]);
-    if (sat > 60 && dist(px, fill) > 40 && dist(px, ink) > 60) {
-      d[o] = fill[0];
-      d[o + 1] = fill[1];
-      d[o + 2] = fill[2];
-    }
-  }
-  // rows mostly in the bubble's colour (writing rows still are); a quote or a picture isn't
+  // Writing only ever runs from the bubble's colour towards the writing's. Anything on the
+  // other side (darker than a dark bubble with light writing, say) is something else: a
+  // quoted message's box, or a picture. Rows with much of that aren't plain.
+  const fl = fill[0] * 0.3 + fill[1] * 0.59 + fill[2] * 0.11;
+  const il = ink[0] * 0.3 + ink[1] * 0.59 + ink[2] * 0.11;
+  const lightInk = il > fl;
+  const isOff = (o: number) => {
+    const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
+    return lightInk ? l < fl - 12 : l > fl + 12;
+  };
   const plain = new Float32Array(h);
   const x0 = Math.round(w * 0.04);
   const x1 = Math.round(w * 0.96);
@@ -100,32 +245,49 @@ function prepBubble(src0: HTMLCanvasElement): { c: HTMLCanvasElement; picture: b
     let n = 0;
     let c = 0;
     for (let x = x0; x < x1; x += 2) {
-      const o = (y * w + x) * 4;
-      const px = [d[o], d[o + 1], d[o + 2]];
-      if (dist(px, fill) < 18 || dist(px, ink) < 50) n++;
+      if (!isOff((y * w + x) * 4)) n++;
       c++;
     }
     plain[y] = n / Math.max(1, c);
   }
+  /** How much of a stretch's "other" pixels share one colour (a quote's box: most; a picture: few). */
+  const sameness = (a: number, b: number) => {
+    const hist = new Uint32Array(256);
+    let total = 0;
+    for (let y = a; y < b; y += 2)
+      for (let x = x0; x < x1; x += 3) {
+        const o = (y * w + x) * 4;
+        if (!isOff(o)) continue;
+        hist[Math.round(d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11)]++;
+        total++;
+      }
+    let mode = 0;
+    for (let v = 1; v < 256; v++) if (hist[v] > hist[mode]) mode = v;
+    let best = 0;
+    for (let v = Math.max(0, mode - 4); v <= Math.min(255, mode + 4); v++) best += hist[v];
+    return best / Math.max(1, total);
+  };
   let from = 0;
-  let picture = false;
-  // a run of not-plain rows near the top: cut it (and everything above it)
-  let y = 0;
-  while (y < h * 0.4 && plain[y] >= 0.6) y++;
-  if (y < h * 0.4) {
+  const picture = false;
+  // runs of not-plain rows: a picture (long), or a quoted message at the top (a reply)
+  const runs: [number, number][] = [];
+  for (let y = 0; y < h; ) {
+    if (plain[y] >= 0.6) {
+      y++;
+      continue;
+    }
     let e = y;
     while (e < h && plain[e] < 0.6) e++;
-    const run = e - y;
-    if (run > h * 0.12 && e < h * 0.92) {
-      from = e;
-      picture = run > h * 0.45;
-    } else if (run >= h * 0.92) return { c: src, picture: true, whole: true };
+    runs.push([y, e]);
+    y = e;
   }
+  // a picture in it (a meme with a caption, a shared post): the whole thing is a picture
+  if (runs.some(([a, b]) => b - a > h * 0.3 && b - a > 60 && sameness(a, b) < 0.6)) return { c: src, picture: true, whole: true };
+  const top = runs.find(([a, b]) => a < h * 0.45 && b - a > h * 0.1 && b < h * 0.95);
+  if (top) from = top[1];
   const H = h - from;
   if (H < 8) return null;
   // black writing on white, with a margin
-  const fl = fill[0] * 0.3 + fill[1] * 0.59 + fill[2] * 0.11;
-  const il = ink[0] * 0.3 + ink[1] * 0.59 + ink[2] * 0.11;
   const span = Math.abs(fl - il) < 30 ? (fl < 128 ? 200 : -200) : fl - il;
   const pad = 20;
   const out = canvas(w + pad * 2, H + pad * 2);
@@ -211,9 +373,21 @@ interface Item {
   sent?: Promise<void>;
   text?: string;
   confidence?: number;
+  /** when it turned out to be several messages close together: each one */
+  texts?: { text: string; confidence: number }[];
 }
 
 async function readItem(it: Item) {
+  const dbg = globalThis as { __dumpRe?: RegExp; __dump?: string[] };
+  const keep = dbg.__dumpRe && it.crop ? it.crop.toDataURL('image/png') : null;
+  try {
+    await readItem1(it);
+  } finally {
+    if (keep && dbg.__dumpRe!.test(it.text ?? '')) (dbg.__dump ??= []).push(`${it.text}#${keep}`);
+  }
+}
+
+async function readItem1(it: Item) {
   if (it.kind === 'media') return;
   if (it.kind === 'label') {
     if (!it.crop) return;
@@ -225,9 +399,9 @@ async function readItem(it: Item) {
   }
   const readOne = async (c: HTMLCanvasElement) => {
     const p = prepBubble(c);
-    if (!p) return { lines: [], picture: false };
-    if (p.whole) return { lines: [], picture: true };
-    return { lines: await readBlock(p.c, '6'), picture: p.picture };
+    if (!p) return { lines: [], picture: false, whole: false };
+    if (p.whole) return { lines: [], picture: true, whole: true };
+    return { lines: await readBlock(p.c, '6'), picture: p.picture, whole: false };
   };
   if (it.parts?.length) {
     // a long message: each part's whole lines, put in place, overlaps counted once
@@ -263,14 +437,68 @@ async function readItem(it: Item) {
     return;
   }
   if (!it.crop) return;
-  const r = await readOne(it.crop);
-  const lines = r.lines.filter((l) => l.text && l.confidence > 20);
-  it.text = cleanMessage(lines.map((l) => l.text).join(' '));
-  it.confidence = lines.reduce((s, l) => s + l.confidence, 0) / Math.max(1, lines.length);
-  // hardly anything readable: a picture with a few letters in it (a meme, a sticker)
-  if (it.text && (it.confidence ?? 0) < 50) it.text = UNREADABLE_IMAGE;
-  if (r.picture) it.text = it.text ? `${UNREADABLE_IMAGE} ${it.text}` : UNREADABLE_IMAGE;
+  const texts: { text: string; confidence: number }[] = [];
+  for (const seg of splitStack(it.crop, it.side)) {
+    const r = await readOne(seg);
+    if (r.whole) {
+      texts.push({ text: UNREADABLE_IMAGE, confidence: 100 });
+      continue;
+    }
+    const lines = r.lines.filter((l) => l.text && l.confidence > 20);
+    let text = cleanMessage(lines.map((l) => l.text).join(' '));
+    const confidence = lines.reduce((s, l) => s + l.confidence, 0) / Math.max(1, lines.length);
+    // hardly anything readable: a picture with a few letters in it (a meme, a sticker)
+    if (text && confidence < 50) text = UNREADABLE_IMAGE;
+    if (text) texts.push({ text, confidence });
+  }
+  it.texts = texts.length > 1 ? texts : undefined;
+  it.text = texts.map((t) => t.text).join(' ');
+  it.confidence = texts.reduce((s, t) => s + t.confidence, 0) / Math.max(1, texts.length);
   it.crop = undefined;
+}
+
+/**
+ * Messages sent one after another sit so close that they can look like one bubble: split
+ * where the bubble's edge (on its own side) gives way to background between rounded corners.
+ */
+export function splitStack(c: HTMLCanvasElement, side: 'left' | 'right'): HTMLCanvasElement[] {
+  const w = c.width;
+  const h = c.height;
+  if (h < 80 || w < 40) return [c];
+  const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
+  const px = (x: number, y: number) => {
+    const o = (y * w + x) * 4;
+    return [d[o], d[o + 1], d[o + 2]];
+  };
+  // the background: outside the top corner on the bubble's side
+  const bg = px(side === 'left' ? 0 : w - 1, 0);
+  const { fill } = coloursOf(d);
+  if (dist(bg, fill) < 16) return [c];
+  const xs = side === 'left' ? [2, 5] : [w - 3, w - 6];
+  const gap = (y: number) => xs.every((x) => dist(px(x, y), bg) < 8 && dist(px(x, y), fill) > 16);
+  const cuts: number[] = [];
+  let y = 0;
+  while (y < h && gap(y)) y++; // the top corner
+  while (y < h) {
+    if (!gap(y)) {
+      y++;
+      continue;
+    }
+    let e = y;
+    while (e < h && gap(e)) e++;
+    if (e >= h) break; // the bottom corner
+    // (between two bubbles: their corners and the small gap, not a long stretch)
+    if (e - y >= 2 && e - y < 60) cuts.push(Math.round((y + e) / 2));
+    y = e;
+  }
+  if (!cuts.length) return [c];
+  const parts: HTMLCanvasElement[] = [];
+  let a = 0;
+  for (const b of [...cuts, h]) {
+    if (b - a >= 24) parts.push(cropOf(c, 0, a, w, b - a));
+    a = b;
+  }
+  return parts.length ? parts : [c];
 }
 
 // marks left where an emoji or a reaction was, and common misreadings in chat words
@@ -290,6 +518,8 @@ export function cleanMessage(raw: string): string {
   const words = t.split(' ');
   while (words.length > 1 && MARK.test(words[words.length - 1]) && !KEEP.test(words[words.length - 1])) words.pop();
   while (words.length > 1 && MARK.test(words[0]) && !KEEP.test(words[0])) words.shift();
+  // bits of a small emoji or a "seen" tick at the end ("Will do 3) v", "So true J")
+  while (words.length > 2 && /^(v|J|BD|@|q|\d\)|[@&]\S?)$/.test(words[words.length - 1])) words.pop();
   t = words.join(' ');
   for (const [re, to] of FIX) t = t.replace(re, to);
   return t.trim();
@@ -298,7 +528,20 @@ export function cleanMessage(raw: string): string {
 /** A link preview's text: a title and a web address at the end. */
 const isPreview = (t: string) =>
   /(^|\s)(www\.)?[\w-]+\.(com|be|net|org|app|ly|tv|gg|co|io|dev)(\/\S*)?\s*$/i.test(t) || /(^|\s)[\w-]+\.[\w.-]+(\.{3}|…)\s*$/.test(t);
-const isLink = (t: string) => isJustLink(t) || /^(https?\s*:|www\s*\.)/i.test(t.trim()) || isPreview(t);
+export const isLink = (t: string) =>
+  isJustLink(t) ||
+  /^(h?ttps?\s*:|www\s*\.)/i.test(t.trim()) ||
+  isPreview(t) ||
+  // a web page's address bar in a screenshot
+  /(^|\s)\W?www\w*\.\w+/i.test(t) ||
+  // a shared post's address, often with its start misread (".nstagram.com/reel/…")
+  /(\w?stagram\.com|tiktok\.com|youtu\.?be|\/reel\b|\.com\s*\/\s*\S{4,})/i.test(t) ||
+  // the bottom line of a link's preview card
+  /^source:\s*\S+$/i.test(t.trim());
+/** A voice message (its player shows only its length) */
+export const isVoice = (t: string) => /^\W*\d{1,2}:\d{2}\W*$/.test(t.trim());
+/** A video's thumbnail: a few marks and its length */
+export const isVideo = (t: string) => t.length < 16 && /\d{1,2}:\d{2}$/.test(t.trim()) && !/[a-z]{3}/i.test(t);
 
 /**
  * Two stretches of a conversation, one after the other, that may overlap where the
@@ -356,7 +599,9 @@ function assemble(items: Item[], dir: number, today: Date): TranscriptMsg[] {
   const toMsgs = (list: Item[]) => {
     list.sort((a, b) => a.y - b.y);
     const out: TranscriptMsg[] = [];
-    for (const it of list) {
+    // (a "bubble" that was several messages stacked closely: each one on its own)
+    const flat = list.flatMap((it) => (it.texts?.length ? it.texts.map((t) => ({ ...it, text: t.text, confidence: t.confidence, texts: undefined })) : [it]));
+    for (const it of flat) {
       if (it.kind === 'label') {
         if (it.text)
           out.push({
@@ -379,6 +624,14 @@ function assemble(items: Item[], dir: number, today: Date): TranscriptMsg[] {
       if (!it.text) continue;
       // a stray letter (a bit of an emoji or a badge)
       if (it.text.length === 1 && /[A-Z0-9]/.test(it.text) && (it.confidence ?? 0) < 95) continue;
+      if (!isVoice(it.text) && isVideo(it.text)) {
+        out.push({ side: it.side, kind: 'media', text: UNREADABLE_IMAGE, confidence: 100 });
+        continue;
+      }
+      if (isVoice(it.text)) {
+        out.push({ side: it.side, kind: 'media', text: UNREADABLE_VOICE, confidence: 100 });
+        continue;
+      }
       if (isLink(it.text)) {
         // a link's preview picture just above it is part of the same link
         const prev = out[out.length - 1];
@@ -781,4 +1034,19 @@ export async function readChatImage(blob: Blob, today: Date, onProgress?: (p: Pr
   const title = await titleOf(cropOf(full, 0, Math.round(vh * 0.035), Math.round(vw * 0.8), top - Math.round(vh * 0.035)));
   await Promise.all(items.map((it) => readItem(it).catch(() => {})));
   return { kind: 'conversation', messages: assemble(items, 1, today), title };
+}
+
+/** (For checking by hand: reads pictures of single bubbles as Kitt would.) */
+export async function readBubblePictures(files: File[]) {
+  await readersReady();
+  const out: string[][] = [];
+  for (const f of files) {
+    const bmp = await createImageBitmap(f);
+    const c = canvas(bmp.width, bmp.height);
+    c.getContext('2d')!.drawImage(bmp, 0, 0);
+    const it: Item = { kind: 'bubble', seg: 0, y: 0, x: 0, w: c.width, h: c.height, side: /right/.test(f.name) ? 'right' : 'left', motion: 0, complete: true, lastSeen: 0, crop: c };
+    await readItem(it);
+    out.push(it.texts ? it.texts.map((t) => t.text) : [it.text ?? '']);
+  }
+  return out;
 }

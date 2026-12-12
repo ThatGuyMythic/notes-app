@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chromeOf, dayOf, daysOfLabels, dayText, findBlocks, isBareTime, isJustLink, shiftOf, sideOfBlock, timeOf } from '../src/lib/transcript/bubbles';
-import { cleanMessage, joinPieces } from '../src/lib/transcript/chat';
+import { cleanMessage, isLink, isVideo, isVoice, joinPieces } from '../src/lib/transcript/chat';
 import { dateMark, isDateMark, transcriptText } from '../src/lib/transcript/text';
 
 // a Friday
@@ -135,6 +135,20 @@ describe('messages', () => {
     expect(cleanMessage('kk you chillin lol i hope you have fun!!! 2)')).toBe('kk you chillin lol i hope you have fun!!!');
     expect(cleanMessage('<3')).toBe('<3');
     expect(cleanMessage('ok <3')).toBe('ok <3');
+  });
+
+  it('knows links, voice messages and videos', () => {
+    expect(isLink('.nstagram.com/reel /DfFtJsOKuUA/?fgnt =czh6dmJidXNtbDY1')).toBe(true);
+    expect(isLink('https://www .Instagram.com/reel /DeFNKY7MT7EP/')).toBe(true);
+    expect(isLink('Source: SoundCloud')).toBe(true);
+    expect(isLink('@ wwwdtruity.com Cc OQ & ad : / Type in Depth')).toBe(true);
+    expect(isLink('kittnotes.app is the new url now')).toBe(false);
+    expect(isLink('i got 2 aces :(')).toBe(false);
+    expect(isVoice('00:16')).toBe(true);
+    expect(isVideo('] I 01:42')).toBe(true);
+    expect(isVideo('see you at 7:30')).toBe(false);
+    expect(cleanMessage('Will do 3) v')).toBe('Will do');
+    expect(cleanMessage('So true J')).toBe('So true');
   });
 
   it('joins two stretches of a chat only where they meet', () => {

@@ -21,5 +21,10 @@
     if (!res) res = { kind: 'not a chat', messages: [] };
     window.__result = { ms: Math.round(performance.now() - t0), result: res, stats: window.__chatStats ?? window.__ocrStats ?? null, labels: window.__labels, odd: window.__odd, last: log[log.length - 1] };
   };
+  // ?bubble: read pictures as single bubbles (side from the file name: …-right.png)
+  window.bubbleTest = async (files) => {
+    const { readBubblePictures } = await import('/src/lib/transcript/chat.ts');
+    return readBubblePictures(files);
+  };
 </script>
 </body></html>
