@@ -10,6 +10,13 @@ export interface ReadLine {
   y0: number;
   x1: number;
   y1: number;
+  /** how busy the picture is around the line (0 = plain colour, as in a bubble) */
+  busy?: number;
+  /** the size of the writing (the reader's row height; steadier than the box's height) */
+  size?: number;
+  /** the left and right edges of the bubble around the line, when one was found */
+  bx0?: number;
+  bx1?: number;
 }
 
 export type MsgSide = 'left' | 'right' | 'center';
@@ -17,7 +24,9 @@ export type MsgSide = 'left' | 'right' | 'center';
 export interface TranscriptMsg {
   side: MsgSide;
   text: string;
-  /** how sure the reader was (its weakest line), 0–100 */
+  /** how far down the picture it was (0–1), for lines in the middle */
+  at?: number;
+  /** how sure the reader was (on average over its lines), 0–100 */
   confidence?: number;
   /** every reading of this message so far (a recording shows it in several frames) */
   readings?: { text: string; confidence: number }[];
@@ -62,7 +71,7 @@ export function tidy(text: string) {
     .trim();
 }
 
-const CLUTTER_WORDS = ['delivered', 'imessage', 'textmessage', 'notdelivered'];
+const CLUTTER_WORDS = ['delivered', 'imessage', 'textmessage', 'notdelivered', 'rcsmessage', 'rcsmess', 'chatmessage', 'typeamessage', 'message'];
 
 export function isClutter(text: string) {
   const t = text.trim().replace(/\s+/g, ' ');
@@ -75,11 +84,23 @@ export function isClutter(text: string) {
 
 /** Which side a line sits on, from its gaps to the left and right edges. */
 export function sideOf(l: ReadLine, width: number): MsgSide {
-  const leftGap = l.x0 / width;
-  const rightGap = 1 - l.x1 / width;
-  if (leftGap < rightGap * 0.6) return 'left';
-  if (rightGap < leftGap * 0.6) return 'right';
-  return 'center';
+  const by = (x0: number, x1: number): MsgSide => {
+    const leftGap = x0 / width;
+    const rightGap = 1 - x1 / width;
+    if (leftGap < rightGap * 0.6) return 'left';
+    if (rightGap < leftGap * 0.6) return 'right';
+    return 'center';
+  };
+  const side = by(l.x0, l.x1);
+  // a short message (or one ending in an emoji the reader skipped) can look centred:
+  // then the edges of its bubble decide, if a sensible bubble was found around it
+  if (side === 'center' && l.bx0 !== undefined && l.bx1 !== undefined) {
+    const bw = l.bx1 - l.bx0;
+    const inside = l.bx0 <= l.x0 && l.bx1 >= l.x1;
+    const realEdges = l.bx0 > width * 0.01 && l.bx1 < width * 0.99;
+    if (inside && realEdges && bw < width * 0.85 && l.bx0 > l.x0 - width * 0.15 && l.bx1 < l.x1 + width * 0.25) return by(l.bx0, l.bx1);
+  }
+  return side;
 }
 
 /** Lines → messages for one picture. */
@@ -89,6 +110,9 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
     .filter((l) => l.text && hasWords(l.text))
     // weak guesses that are only a character or two are usually smudges
     .filter((l) => !(l.confidence < 45 && l.text.replace(/\W/g, '').length < 3))
+    // words that are part of a photo, a video or the chat's wallpaper (busy behind them),
+    // unless the reader is sure of them
+    .filter((l) => (l.busy ?? 0) <= 24 || l.confidence >= 88)
     // poor guesses are usually smudges, a bubble's edge or blur
     .filter((l) => l.confidence >= 50 || l.text.replace(/\W/g, '').length >= 8)
     // a lone mark (a bubble's rim read as | or a bracket) unless the reader is sure
@@ -99,18 +123,20 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
     .filter((l) => !opts.cutEdges || (l.y0 / height > 0.02 && l.y1 / height < 0.98))
     .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 
-  const msgs: { side: MsgSide; text: string; y1: number; lineH: number; x0: number; x1: number; conf: number }[] = [];
+  const msgs: { side: MsgSide; text: string; y1: number; lineH: number; x0: number; x1: number; conf: number; n: number; boxH: number }[] = [];
   for (const l of kept) {
     if (isClutter(l.text)) continue;
-    const h = Math.max(1, l.y1 - l.y0);
+    const h = Math.max(1, l.size ?? l.y1 - l.y0);
+    const boxH = Math.max(1, l.y1 - l.y0);
     const last = msgs[msgs.length - 1];
     // a short last line of a bubble sits mid-screen: it belongs to the line above when it
     // starts where that one starts (bubble text is left-aligned)
-    if (last && l.y0 - last.y1 < Math.max(last.lineH, h) * 0.95 && Math.abs(l.x0 - last.x0) < 0.04 * width && h / last.lineH > 0.75 && h / last.lineH < 1.35) {
+    if (last && l.y0 - last.y1 < Math.max(last.boxH, boxH) * 0.95 && Math.abs(l.x0 - last.x0) < 0.04 * width && h / last.lineH > 0.8 && h / last.lineH < 1.25) {
       last.text += (/[-‐]$/.test(last.text) ? '' : ' ') + l.text;
       last.y1 = l.y1;
       last.x1 = Math.max(last.x1, l.x1);
-      last.conf = Math.min(last.conf, l.confidence);
+      last.conf = (last.conf * last.n + l.confidence) / (last.n + 1);
+      last.n++;
       continue;
     }
     const side = sideOf(l, width);
@@ -119,25 +145,34 @@ export function layoutLines(lines: ReadLine[], width: number, height: number, op
       last &&
       last.side === side &&
       // same size of writing (a small "Delivered" under a bubble isn't part of it)
-      h / last.lineH > 0.75 && h / last.lineH < 1.35 &&
-      l.y0 - last.y1 < Math.max(last.lineH, h) * 0.95 &&
+      h / last.lineH > 0.8 && h / last.lineH < 1.25 &&
+      l.y0 - last.y1 < Math.max(last.boxH, boxH) * 0.95 &&
       Math.min(last.x1, l.x1) - Math.max(last.x0, l.x0) > -0.05 * width
     ) {
       last.text += (/[-‐]$/.test(last.text) ? '' : ' ') + l.text;
       last.y1 = l.y1;
       last.x0 = Math.min(last.x0, l.x0);
       last.x1 = Math.max(last.x1, l.x1);
-      last.conf = Math.min(last.conf, l.confidence);
+      last.conf = (last.conf * last.n + l.confidence) / (last.n + 1);
+      last.n++;
       continue;
     }
-    msgs.push({ side, text: l.text, y1: l.y1, lineH: h, x0: l.x0, x1: l.x1, conf: l.confidence });
+    msgs.push({ side, text: l.text, y1: l.y1, lineH: h, x0: l.x0, x1: l.x1, conf: l.confidence, n: 1, boxH });
   }
   // small print under bubbles ("Delivered", times, "Edited") is smaller than the messages
   const heights = msgs.map((m) => m.lineH).sort((a, b) => a - b);
   const typical = heights[Math.floor(heights.length / 2)] ?? 0;
   return msgs
-    .filter((m) => !(m.side !== 'center' && m.lineH < typical * 0.72 && m.text.length <= 14))
-    .map(({ side, text, conf }) => ({ side, text: tidy(text), confidence: conf }))
+    // small print: "Delivered", times, quoted replies ("Sam: …" in a smaller box above a
+    // message), link-preview details. Messages are written bigger than all of these.
+    .filter((m) => !(m.side !== 'center' && m.lineH < typical * 0.75))
+    // giant letters are part of a picture or the wallpaper, not a message
+    .filter((m) => m.lineH < typical * 1.7)
+    // a few letters the reader wasn't sure of: usually part of a picture or the wallpaper
+    .filter((m) => !(m.text.replace(/[^\p{L}\p{N}]/gu, '').length <= 4 && m.conf < 75))
+    // a whole message the reader was unsure of is mostly garbage
+    .filter((m) => m.conf >= 55)
+    .map(({ side, text, conf, y1 }) => ({ side, text: tidy(text), confidence: conf, ...(side === 'center' ? { at: y1 / height } : {}) }))
     // a lone letter or mark left over from an edge isn't a message
     .filter((m) => m.text.replace(/[^\p{L}\p{N}]/gu, '').length >= 2);
 }
@@ -149,7 +184,7 @@ export function classify(messages: TranscriptMsg[]): Transcript {
   if (left >= 1 && right >= 1 && left + right >= messages.length * 0.6) {
     // lines in the middle are the contact's name, dates and the like: the first short one names the chat
     const center = messages.filter((m) => m.side === 'center');
-    const title = center.find((m) => m.text.length <= 30 && /\p{L}/u.test(m.text))?.text;
+    const title = center.find((m) => (m.at ?? 0) < 0.2 && m.text.length <= 30 && /\p{L}/u.test(m.text))?.text;
     return { kind: 'conversation', messages: messages.filter((m) => m.side !== 'center'), title };
   }
   return { kind: 'text', messages: messages.map((m) => ({ side: 'right', text: m.text })) };

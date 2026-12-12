@@ -7,6 +7,8 @@ SIZE = sys.argv[1]; phone = SIZE == 'phone'
 ONLY = [a for a in sys.argv[2:] if a != 'offline'] or ['chat_light.png', 'chat_dark.png', 'page.jpg', 'scroll.mp4']
 VP = {'phone': {'width': 412, 'height': 860}, 'desktop': {'width': 1280, 'height': 860}}[SIZE]
 FX = '/home/claude/notes-app/tools/local-stack/fixtures/'
+import os
+if os.environ.get('FX'): FX = os.environ['FX']
 s = int(time.time()*1000) % 10**7
 with sync_playwright() as p:
     b = p.chromium.launch(); ctx = b.new_context(viewport=VP, has_touch=phone, is_mobile=phone); page = ctx.new_page(); errs = []
@@ -50,6 +52,11 @@ with sync_playwright() as p:
             print('   opened:', page.locator('header h1').first.inner_text(), '| bubbles:', [(('right' if 'right' in (c or '') else 'left')) for c in page.locator('.bubble-row').evaluate_all('els => els.map(e => e.className)')])
             print('   server:', psql(f"select string_agg(e.side || ':' || left(e.body, 18), ' | ' order by e.created_at) from public.entries e join public.note_versions v on v.id=e.version_id join public.notes n on n.id=v.note_id where n.title like 'Chat with%' and e.author_id = (select id from public.profiles where username='tr{s}')"))
             page.screenshot(path=f'/tmp/transcript_note_{SIZE}.png')
+            # the note itself can be downloaded as text too
+            page.get_by_role('button', name='Note options').click(); page.wait_for_timeout(400)
+            with page.expect_download() as dl: page.get_by_role('button', name='Download .txt').click()
+            body = open(dl.value.path(), encoding='utf-8').read()
+            print('   note download:', dl.value.suggested_filename, '|', body.splitlines()[:2])
             page.evaluate("document.activeElement && document.activeElement.blur()")
             page.locator('.composer-tools button', has_text='Home').first.click(); page.wait_for_timeout(800)
         else:

@@ -490,6 +490,47 @@ export async function createNote(folderId: string, title: string) {
 }
 
 /**
+ * A note as plain text, saved to the device as a .txt file. When both sides are used (a
+ * transcript of a chat), each line says who: the name from "Chat with …" (or "Them") on the
+ * left, "Me" on the right; in a shared folder, each person's name.
+ */
+export async function downloadNoteText(noteId: string) {
+  const note = await db.notes.get(noteId);
+  if (!note) return 'Note not found.';
+  const v = await localLookup(db, env().userId).currentVersion(noteId);
+  if (!v) return 'That note is empty.';
+  const entries = (await db.entries.where('version_id').equals(v.id).toArray()).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const { plainText } = await import('../shared/links');
+  const authors = new Set(entries.map((e) => e.author_id));
+  const people = new Map((await db.profiles.toArray()).map((p) => [p.id, p.display_name || p.username]));
+  const sides = new Set(entries.map((e) => e.side));
+  const them = /^chat with (.+)$/i.exec(note.title ?? '')?.[1]?.trim() || 'Them';
+  const lines: string[] = [];
+  for (const e of entries) {
+    let text = plainText(e.body, false);
+    if (e.type === 'checklist') {
+      const items = (await db.entry_items.where('entry_id').equals(e.id).toArray()).sort((a, b) => a.position - b.position);
+      text = [text, ...items.map((i) => `${i.done ? '[x]' : '[ ]'} ${i.text}`)].join('\n');
+    }
+    if (e.type === 'media' && !text) text = '[photo or video]';
+    const who =
+      authors.size > 1 ? `${e.author_id === env().userId ? 'Me' : people.get(e.author_id) ?? 'Someone'}: `
+      : sides.size > 1 ? `${e.side === 'left' ? them : 'Me'}: `
+      : '';
+    lines.push(who + text);
+  }
+  const name = (note.title || 'Note').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'Note';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }));
+  a.download = `${name}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  return null;
+}
+
+/**
  * A note made from a transcript: one bubble per message, on the side it was on screen
  * (the other person on the left, you on the right). A taken name gets a number.
  */

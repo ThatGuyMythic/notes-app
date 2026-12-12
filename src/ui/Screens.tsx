@@ -6,7 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  backend, createFolder, createNote, currentUser, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
+  backend, createFolder, createNote, currentUser, downloadNoteText, deleteFolder, deleteNote, endSession, moveFolder, moveNote,
   deleteVersion, exportZip, media, newVersion, makeGatheringNote, pinFolder, pinSearch, stopGathering, renameFolder, renameNote, savePrefs, setFolderLook, setNoteColor, setNotePinned, sync, toast, unpin,
 } from '../lib/app';
 import { db, requestPersistence } from '../lib/db';
@@ -179,6 +179,7 @@ function useNoteMenu() {
           if (to) done(await moveNote(n.id, to));
         },
       },
+      { label: 'Download .txt', hint: 'The note as plain text', run: async () => { done(await downloadNoteText(n.id)); } },
       { label: 'Export (zip)', run: () => exportZip({ kind: 'note', id: n.id }).catch((e) => toast(`Export failed: ${(e as Error).message}`)) },
       {
         label: 'Delete', danger: true,

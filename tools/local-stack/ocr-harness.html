@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Builder tool (dev server only): runs the transcript reader on a chosen file and reports timing. -->
+<html><body>
+<input type="file" id="f" />
+<pre id="out"></pre>
+<script type="module">
+  import { readImage, readVideo } from '/src/lib/transcript/read.ts';
+  document.getElementById('f').onchange = async (e) => {
+    const file = e.target.files[0];
+    const t0 = performance.now();
+    const log = [];
+    const res = file.type.startsWith('video')
+      ? await readVideo(file, (p) => log.push(p.label))
+      : await readImage(file, (p) => log.push(p.label));
+    window.__result = { ms: Math.round(performance.now() - t0), result: res, stats: window.__ocrStats ?? null, last: log[log.length - 1] };
+  };
+</script>
+</body></html>
