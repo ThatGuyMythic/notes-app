@@ -8,6 +8,8 @@ can be shared with friends. It works offline and syncs when it's back online.
   now only shows a "Kitt has moved" page after uploading anything left on that device)
 - Owner: the GitHub account that owns this repository
 - Security review scope and known issues: [SECURITY-REVIEW.md](SECURITY-REVIEW.md)
+- Status: complete (Dec 16, 2026). Last full check: 234 unit/database tests, every browser
+  check in `tools/local-stack/` at phone and desktop size, and the live site at both sizes.
 
 ## The pieces
 

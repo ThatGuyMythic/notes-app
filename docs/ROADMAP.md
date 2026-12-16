@@ -1,4 +1,8 @@
-# Kitt — what's still to build (in order)
+# Kitt — roadmap
+
+**Status (Dec 16, 2026): complete.** The owner decided Kitt is finished after secure folders
+and notes. Mods and AI (items 5 and 6 below) were dropped and are kept here only as a record
+of what was discussed. Voice chats, streaming and the texting number were dropped earlier.
 
 Agreed with the owner on Dec 11, 2026. Nothing below is started yet.
 
@@ -23,13 +27,13 @@ home-screen app and Share → Kitt already cover quick notes, and US texting nee
    - A one-time recovery code is shown when the PIN is set. Without the PIN or that code, the
      contents can't be recovered.
    - Personal folders only at first; shared folders can't be locked.
-5. **Mods.** Each mod changes Kitt only for the person who installs it.
+5. **Mods (dropped).** Each mod changes Kitt only for the person who installs it.
    - Look mods (themes, layouts, sounds) can't run code.
    - Feature mods run in a sealed sandbox, ask for permissions on install, can't use the internet
      unless allowed, and can never see locked items or account details.
    - Shared between friends **by link or file**.
    - Settings → Mods to turn any of them off, plus a "start without mods" switch.
-6. **AI.** Needs an Anthropic API account; current prices to be checked and shown before starting.
+6. **AI (dropped).** Needs an Anthropic API account; current prices to be checked and shown before starting.
    - **Mod builder:** describe a mod, the AI writes it, you try it before keeping it.
    - **Assistant:** reads only the unlocked folders you allow (for example, "summarize my trip
      folder") and never sees locked items.
