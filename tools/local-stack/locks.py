@@ -104,6 +104,26 @@ with sync_playwright() as p:
     B.locator('.locked-panel button', has_text='Unlock').click(); B.wait_for_timeout(1200)
     pin(B, '2580', button='Unlock')
     print('second device after PIN:', bubbles(B))
+    # a photo in the locked note: its files are stored encrypted, and it shows while unlocked
+    A.locator('input[type=file]').set_input_files(['/tmp/stack/fixtures/beach.jpg']); A.wait_for_timeout(400)
+    box = A.locator('.composer textarea'); box.fill('beach day'); box.press('Enter')
+    mid = ''
+    for i in range(60):
+        r = psql(f"select id||'|'||status||'|'||sealed||'|'||coalesce(placeholder,'none') from public.media where uploader_id = {ME()}")
+        if r and r.split('|')[1] == 'ready': mid = r.split('|')[0]; break
+        time.sleep(1)
+    print('photo row:', r.split('|')[1:] if r else None)
+    import os, glob
+    stored = [f for f in glob.glob(f'/tmp/stack/s3data/**/{mid}/**', recursive=True) if os.path.isfile(f) and 'metadata' not in f]
+    heads = sorted({open(f, 'rb').read(4).hex() for f in stored})
+    print('stored files:', len(stored), '| any readable jpeg/webp/avif:', any(h.startswith('ffd8') or h == '52494646' for h in heads) or any(b'ftyp' in open(f,'rb').read(12) for f in stored))
+    A.wait_for_timeout(2000)
+    img = A.locator('.media-tile img').last
+    print('shows on this device:', img.count() > 0 and A.evaluate("(el) => el.naturalWidth > 0", img.element_handle()))
+    send(B, 'diary day one'); B.wait_for_timeout(3500)
+    bimg = B.locator('.media-tile img').last
+    print('shows on the second device:', bimg.count() > 0 and B.evaluate("(el) => el.naturalWidth > 0", bimg.element_handle()))
+    B.screenshot(path=f'/tmp/locks_photo_{SIZE}.png')
     # take the lock off
     A.get_by_role('button', name='Note options').click(); A.wait_for_timeout(300)
     menu(A, 'Take the lock off')

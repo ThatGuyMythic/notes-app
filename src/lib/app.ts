@@ -32,6 +32,17 @@ export const vault = new Vault({
   vaultRow: async () => (backend.vaultRow ? backend.vaultRow() : null),
 });
 setSealer((ops) => sealOps(db, vault, ops));
+media.crypt = vault;
+// once locked again: opened locked photos are forgotten, and waiting uploads go on once it opens
+const sealedMedia = new Set<string>();
+vault.onChange((open) => {
+  if (open) return media.kick(0);
+  void db.media.filter((m) => !!m.sealed).primaryKeys().then((ids) => {
+    sealedMedia.clear();
+    ids.forEach((id) => sealedMedia.add(id as string));
+    media.forgetOpened((id) => sealedMedia.has(id));
+  });
+});
 // locked notes lock again a minute after Kitt goes into the background
 if (typeof document !== 'undefined') {
   let hiddenAt = 0;

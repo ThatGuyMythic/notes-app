@@ -9,7 +9,6 @@ import { isSealed, LockedError, type Vault } from './vault';
 
 type Row = Record<string, any>;
 
-export const LOCK_MEDIA_MESSAGE = 'Photos and videos can’t be added to a locked note yet.';
 
 /** What's known about notes/folders/versions/entries, from this batch first, then storage. */
 class Lookup {
@@ -69,9 +68,20 @@ export async function sealOps(d: LocalDb, vault: Vault, ops: Op[]): Promise<Op[]
         const entry = row.entry_id ?? (await d.entry_items.get(row.id))?.entry_id;
         if ((await look.noteOfEntry(entry))?.locked) row.text = await vault.seal(row.text);
       }
-      if (op.t === 'media' && op.op === 'insert') {
-        const note = row.note_id ? await look.note(row.note_id) : await look.noteOfEntry(row.entry_id);
-        if (note?.locked) throw new Error(LOCK_MEDIA_MESSAGE);
+      if (op.t === 'media') {
+        // a photo or video in a locked note: its files are encrypted before upload
+        let sealedMedia = !!row.sealed;
+        if (op.op === 'insert') {
+          const note = row.note_id ? await look.note(row.note_id) : await look.noteOfEntry(row.entry_id);
+          if (note?.locked) {
+            if (!vault.isOpen) throw new LockedError();
+            sealedMedia = row.sealed = true;
+          }
+        } else sealedMedia ||= !!(await d.media.get(row.id))?.sealed;
+        if (sealedMedia) {
+          if (typeof row.caption === 'string' && row.caption !== '' && !isSealed(row.caption)) row.caption = await vault.seal(row.caption);
+          if ('placeholder' in row) row.placeholder = null;
+        }
       }
       if (op.t === 'whiteboards' && (await look.note(row.note_id))?.locked) Object.assign(row, await sealBoard(vault, row));
       op = { ...op, row } as Op;
@@ -127,10 +137,15 @@ async function contentOps(d: LocalDb, vault: Vault, noteId: string, seal: boolea
   return ops;
 }
 
+/** Photos or videos that aren't sealed (added before locking). */
 async function hasMedia(d: LocalDb, noteIds: string[]) {
   const versions = await d.note_versions.where('note_id').anyOf(noteIds).toArray();
   const entries = await d.entries.where('version_id').anyOf(versions.map((v) => v.id)).toArray();
-  return (await d.media.where('entry_id').anyOf(entries.map((e) => e.id)).count()) > 0 || (await d.media.where('note_id').anyOf(noteIds).count()) > 0;
+  const open = (m: { sealed?: boolean }) => !m.sealed;
+  return (
+    (await d.media.where('entry_id').anyOf(entries.map((e) => e.id)).filter(open).count()) > 0 ||
+    (await d.media.where('note_id').anyOf(noteIds).filter(open).count()) > 0
+  );
 }
 
 /** A folder and every folder inside it, parents before children. */
@@ -148,7 +163,7 @@ export async function lockNoteOps(d: LocalDb, vault: Vault, noteId: string): Pro
   if (note.locked) return 'It’s already locked.';
   const folder = await d.folders.get(note.folder_id);
   if (folder?.is_shared) return 'Notes in a shared folder can’t be locked.';
-  if (await hasMedia(d, [noteId])) return 'Notes with photos or videos can’t be locked yet.';
+  if (await hasMedia(d, [noteId])) return 'Notes with photos or videos added before locking can’t be locked yet.';
   return [...(await contentOps(d, vault, noteId, true)), { t: 'notes', op: 'update', row: { id: noteId, locked: true } }];
 }
 
@@ -168,7 +183,7 @@ export async function lockFolderOps(d: LocalDb, vault: Vault, folderId: string):
   if (top.is_main) return 'The main folder can’t be locked.';
   if (tree.some((f) => f.is_shared)) return 'Shared folders can’t be locked.';
   const notes = await d.notes.where('folder_id').anyOf(tree.map((f) => f.id)).toArray();
-  if (await hasMedia(d, notes.map((n) => n.id))) return 'Something in this folder has photos or videos, and those can’t be locked yet.';
+  if (await hasMedia(d, notes.map((n) => n.id))) return 'Something in this folder has photos or videos added before locking, and those can’t be locked yet.';
   const ops: Op[] = [];
   for (const n of notes) if (!n.locked) ops.push(...(await contentOps(d, vault, n.id, true)), { t: 'notes', op: 'update', row: { id: n.id, locked: true } });
   // children first: a folder locks once everything inside it is locked

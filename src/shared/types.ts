@@ -137,6 +137,8 @@ export interface Media {
   status: 'pending' | 'ready';
   /** Set by the server on the copy someone keeps when they leave a shared folder. */
   copy_of?: string | null;
+  /** In a locked note: its files are encrypted (see src/lib/locks.ts). */
+  sealed?: boolean;
   created_at: string;
   updated_at: string;
 }

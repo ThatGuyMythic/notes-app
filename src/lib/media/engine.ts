@@ -30,6 +30,17 @@ export class MediaEngine {
   private gcDone = false;
   getPrefs: () => Prefs = () => ({});
   onError: (msg: string) => void = () => {};
+  /** Encrypts/decrypts the files of photos and videos in locked notes (the vault). */
+  crypt: { isOpen: boolean; sealBytes(b: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>; openBytes(b: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> } | null = null;
+
+  /** A sealed file from storage, opened (null while locked). */
+  private async openFile(url: string, type: string): Promise<Blob | null> {
+    if (!this.crypt?.isOpen) return null;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return new Blob([await this.crypt.openBytes(bytes)], { type });
+  }
 
   constructor(
     private d: LocalDb,
@@ -194,7 +205,10 @@ export class MediaEngine {
           throw new BackendError(`Couldn't reach storage (${String(e)})`, 'network');
         }
         if (!res.ok) throw new BackendError(`Download failed (${res.status})`, 'network');
-        original = await res.blob();
+        if (m.sealed) {
+          if (!this.crypt?.isOpen) return 'wait';
+          original = new Blob([await this.crypt.openBytes(new Uint8Array(await res.arrayBuffer()))], { type: m.mime });
+        } else original = await res.blob();
       }
       const rev = (m.display?.rev ?? 0) + (stage === 'regenerate' ? 1 : 0);
       const quality = this.getPrefs().imageQuality ?? 'standard';
@@ -229,6 +243,8 @@ export class MediaEngine {
       return 'wait';
     }
     const local = await d.blobs.where('media_id').equals(mediaId).filter((b) => !b.uploaded).toArray();
+    // a locked note's files are encrypted first, so they need the vault open
+    if (local.length && m.sealed && !this.crypt?.isOpen) return 'wait';
     if (local.length) {
       // display copies first so other devices can show something sooner
       local.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'display' ? -1 : 1));
@@ -238,12 +254,14 @@ export class MediaEngine {
         if (!url) throw new Error(`No upload link for ${b.name}`);
         let res: Response;
         try {
-          res = await fetch(url, { method: 'PUT', body: b.blob, headers: { 'Content-Type': b.blob.type || 'application/octet-stream' } });
+          const body = m.sealed ? new Blob([await this.crypt!.sealBytes(new Uint8Array(await b.blob.arrayBuffer()))]) : b.blob;
+          res = await fetch(url, { method: 'PUT', body, headers: { 'Content-Type': m.sealed ? 'application/octet-stream' : b.blob.type || 'application/octet-stream' } });
         } catch (e) {
           throw new BackendError(`Couldn't reach storage (${String(e)})`, 'network');
         }
         if (!res.ok) throw new BackendError(`Upload failed (${res.status})`, res.status >= 500 ? 'network' : 'rejected');
-        if (b.kind === 'original') await d.blobs.delete([mediaId, b.name]); // kept safe in storage; frees space here
+        // kept safe in storage; frees space here (a locked photo's copies aren't kept readable here either)
+        if (b.kind === 'original' || m.sealed) await d.blobs.delete([mediaId, b.name]);
         else await d.blobs.update([mediaId, b.name], { uploaded: true });
       }
     }
@@ -385,6 +403,15 @@ export class MediaEngine {
     if (name) {
       const local = await d.blobs.get([m.id, name]);
       if (local && local.rev === rev) return this.objectUrl(`${m.id}/${name}/${rev}`, local.blob);
+      const key = `${m.id}/${name}/${rev}`;
+      if (m.sealed) {
+        // opened in memory only, while unlocked
+        if (this.objectUrls.has(key)) return this.objectUrls.get(key)!;
+        if (m.status !== 'ready' || !this.online()) return null;
+        const url = await this.signedUrl(m, name);
+        const blob = url ? await this.openFile(url, name.endsWith('.avif') ? 'image/avif' : 'image/webp').catch(() => null) : null;
+        return blob ? this.objectUrl(key, blob) : null;
+      }
       if (m.status === 'ready' && this.online()) {
         const url = await this.signedUrl(m, name);
         if (!url) return null;
@@ -412,6 +439,12 @@ export class MediaEngine {
     const orig = await this.d.blobs.get([m.id, m.original_name]);
     if (orig) return this.objectUrl(`${m.id}/${m.original_name}`, orig.blob);
     if (m.status !== 'ready' || !this.online()) return null;
+    if (m.sealed) {
+      const key = `${m.id}/${m.original_name}`;
+      if (this.objectUrls.has(key)) return this.objectUrls.get(key)!;
+      const blob = await this.originalBlob(m);
+      return blob ? this.objectUrl(key, blob) : null;
+    }
     return this.signedUrl(m, m.original_name, true);
   }
 
@@ -422,7 +455,17 @@ export class MediaEngine {
     if (m.status !== 'ready' || !this.online()) return null;
     const url = await this.signedUrl(m, m.original_name, true);
     if (!url) return null;
+    if (m.sealed) return this.openFile(url, m.mime);
     const r = await fetch(url);
     return r.ok ? r.blob() : null;
+  }
+
+  /** Forgets opened locked photos (when the vault locks). */
+  forgetOpened(isSealed: (mediaId: string) => boolean) {
+    for (const [key, url] of this.objectUrls) {
+      if (!isSealed(key.split('/')[0])) continue;
+      URL.revokeObjectURL(url);
+      this.objectUrls.delete(key);
+    }
   }
 }

@@ -123,15 +123,29 @@ describe('locked notes', () => {
     // sealed text is fine, and edits of sealed text keep (sealed) history
     await as(db, A, (tx) => applyBatch(tx, [{ t: 'entries', op: 'update', row: { id: id(4), body: sealed('v2') } }]));
     expect(await rows(db, `select body from public.entry_edits where entry_id = $1`, [id(4)])).toEqual([{ body: sealed('secret thing') }]);
-    // no photos in a locked note (yet)
-    await expect(
-      as(db, A, (tx) =>
-        applyBatch(tx, [
-          { t: 'entries', op: 'insert', row: { id: id(9), version_id: id(3), author_id: A, side: 'right', type: 'media', body: '', created_at: ts() } },
-          { t: 'media', op: 'insert', row: { id: id(10), entry_id: id(9), uploader_id: A, type: 'image', mime: 'image/jpeg', original_name: 'x.jpg', size_bytes: 10, status: 'ready', created_at: ts() } },
-        ]),
-      ),
-    ).rejects.toThrow(/Photos and videos/);
+    // photos in a locked note must be sealed (encrypted files, sealed caption, no preview picture)
+    const photo = (n: number, extra: Record<string, unknown>) => ({
+      t: 'media', op: 'insert',
+      row: { id: id(n), entry_id: id(9), uploader_id: A, type: 'image', mime: 'image/jpeg', original_name: 'x.jpg', size_bytes: 10, status: 'ready', created_at: ts(), ...extra },
+    });
+    const mediaEntry = { t: 'entries', op: 'insert', row: { id: id(9), version_id: id(3), author_id: A, side: 'right', type: 'media', body: '', created_at: ts() } };
+    await expect(as(db, A, (tx) => applyBatch(tx, [mediaEntry, photo(10, {})]))).rejects.toThrow(/locked/);
+    await expect(as(db, A, (tx) => applyBatch(tx, [mediaEntry, photo(10, { sealed: true, placeholder: 'data:image/png;base64,xx' })]))).rejects.toThrow(/locked/);
+    await as(db, A, (tx) => applyBatch(tx, [mediaEntry, photo(10, { sealed: true })]));
+    await expect(as(db, A, (tx) => applyBatch(tx, [{ t: 'media', op: 'update', row: { id: id(10), sealed: false } }]))).rejects.toThrow(/stays locked/);
+  });
+
+  it("a note with photos from before locking can't be locked; with sealed ones it can", async () => {
+    await seed();
+    await as(db, A, (tx) =>
+      applyBatch(tx, [
+        { t: 'entries', op: 'insert', row: { id: id(9), version_id: id(3), author_id: A, side: 'right', type: 'media', body: '', created_at: ts() } },
+        { t: 'media', op: 'insert', row: { id: id(10), entry_id: id(9), uploader_id: A, type: 'image', mime: 'image/jpeg', original_name: 'x.jpg', size_bytes: 10, status: 'ready', created_at: ts() } },
+      ]),
+    );
+    await expect(lockNote()).rejects.toThrow(/added before locking/);
+    await rows(db, `update public.media set sealed = true where id = $1`, [id(10)]);
+    await lockNote();
   });
 
   it('unlocks: the note first, then its text opened again', async () => {
