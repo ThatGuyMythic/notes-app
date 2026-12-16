@@ -11,7 +11,9 @@ home-screen app and Share → Kitt already cover quick notes, and US texting nee
    other person on the left, you on the right. Screen recordings are read frame by frame, skipping
    repeats. Uses a free text reader on the device (Tesseract), with nothing sent anywhere. A paid
    "Read it better" option (Claude) could come later if needed.
-4. **Secure folders and notes.**
+4. **Secure folders and notes (done Dec 16).** PIN + recovery code, Face ID / fingerprint per
+   device, encrypted text, whiteboards and new photos/videos. Still to do: locking notes that
+   already have photos (re-encrypting their stored files).
    - Hold → Lock. Opens with a PIN (or Face ID / fingerprint where available) on any device
      signed into the account.
    - Contents are encrypted on the device before saving. The server holds half of the key and

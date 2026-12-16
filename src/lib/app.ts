@@ -1,6 +1,7 @@
 // App-level wiring: the signed-in user, the sync engine, sending messages,
 // and the actions behind the hold menus.
 import { LockedError, Vault } from './vault';
+import { biometricOff } from './biometric';
 import { lockFolderOps, lockNoteOps, openBoard, sealBoard, sealOps, unlockFolderOps, unlockNoteOps } from './locks';
 import { backend } from '../services/backend';
 import { folderNameProblem, nameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
@@ -114,6 +115,7 @@ let stopRemote: (() => void) | null = null;
  *  so unsent changes go up after signing in again as the same person. */
 export async function endSession(keepData = false) {
   vault.lock();
+  if (!keepData && userId) biometricOff(userId);
   stopRemote?.();
   stopRemote = null;
   userId = null;

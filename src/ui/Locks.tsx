@@ -1,6 +1,7 @@
 // Locked notes: setting the PIN, unlocking, the recovery code, and what a locked note shows.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { setLock, toast, vault } from '../lib/app';
+import { currentUser, setLock, toast, vault } from '../lib/app';
+import { biometricKey, biometricOff, biometricOn, biometricPossible, biometricSetUp } from '../lib/biometric';
 import { LockedError, normalizeCode, type TryResult } from '../lib/vault';
 import { Sheet, useUi } from './ui';
 
@@ -72,6 +73,8 @@ export function UnlockSheet({ onOpen, onClose, reason }: { onOpen(): void; onClo
   const [code, setCode] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const me = currentUser();
+  const bio = !!me && biometricOn(me);
   useEffect(() => {
     vault.status().then(
       (s) => {
@@ -136,7 +139,28 @@ export function UnlockSheet({ onOpen, onClose, reason }: { onOpen(): void; onClo
           }}
         >
           {reason && <p className="muted small">{reason}</p>}
-          <PinField value={pin} onChange={setPin} placeholder="PIN" autoFocus />
+          {bio && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void go(async () => {
+                  const key = await biometricKey(currentUser()!).catch((err: Error) => {
+                    if (err.name !== 'NotAllowedError') throw err;
+                    return null; // cancelled
+                  });
+                  if (key) {
+                    await vault.use(key);
+                    onOpen();
+                  }
+                })
+              }
+            >
+              Use Face ID or fingerprint
+            </button>
+          )}
+          <PinField value={pin} onChange={setPin} placeholder="PIN" autoFocus={!bio} />
           {msg && <p className="hint">{msg}</p>}
           <div className="row-buttons">
             <button type="button" className="btn link" onClick={() => (setMode('recover'), setMsg(null), setPin(''))}>Forgot PIN?</button>
@@ -232,22 +256,53 @@ export function LockSettings() {
   const ui = useUi();
   const open = useVaultOpen();
   const [has, setHas] = useState<boolean | null>(null);
+  const [canBio, setCanBio] = useState(false);
+  const [bioOn, setBioOn] = useState(() => !!currentUser() && biometricOn(currentUser()!));
   useEffect(() => {
     vault.status().then((s) => setHas(s.exists), () => setHas(null));
   }, [open]);
+  useEffect(() => {
+    void biometricPossible().then(setCanBio);
+  }, []);
   if (has === null) return null;
   return (
     <section>
       <h4>Locked notes</h4>
       <p className="muted small">
         {has
-          ? `Locked notes and folders open with your PIN and lock again after 5 minutes without use.${open ? ' They’re unlocked right now.' : ''}`
+          ? `Locked notes and folders open with your PIN${bioOn ? ' (or Face ID / fingerprint here)' : ''} and lock again after 5 minutes without use.${open ? ' They’re unlocked right now.' : ''}`
           : 'Hold a note or folder and choose Lock to keep it behind a PIN. What’s inside is encrypted on your device.'}
       </p>
       {has && (
         <div className="row-buttons left">
           {open && <button className="btn" onClick={() => (vault.lock(), toast('Locked.'))}>Lock now</button>}
           <button className="btn" onClick={() => ui.show(<ChangePinSheet onClose={ui.close} />)}>Change PIN</button>
+          {canBio && (
+            <button
+              className="btn"
+              onClick={async () => {
+                const me = currentUser();
+                if (!me) return;
+                if (bioOn) {
+                  biometricOff(me);
+                  setBioOn(false);
+                  return toast('Face ID / fingerprint is off on this device.');
+                }
+                if (!(await askToUnlock(ui, 'To turn on Face ID or fingerprint, Kitt needs your PIN once.'))) return;
+                try {
+                  const raw = vault.rawKey();
+                  if (!raw) return;
+                  await biometricSetUp(me, 'Kitt locked notes', raw);
+                  setBioOn(true);
+                  toast('Locked notes can open with Face ID or fingerprint on this device.');
+                } catch (err) {
+                  if ((err as Error).name !== 'NotAllowedError') toast((err as Error).message);
+                }
+              }}
+            >
+              {bioOn ? 'Turn off Face ID / fingerprint' : 'Use Face ID / fingerprint'}
+            </button>
+          )}
         </div>
       )}
     </section>

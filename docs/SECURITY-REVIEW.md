@@ -25,9 +25,22 @@ For whoever is hired to review Kitt's security and give it a final polish. Read
   my_friends, my_invites, my_media_garbage, release_edit_lock, remove_friend, remove_member,
   respond_folder_invite, respond_friend_request, save_push_subscription, send_friend_request,
   set_folder_reminders, set_member_permissions, set_my_folder_name, stop_sharing,
-  username_available, username_problem`. Each one checks `auth.uid()` itself. Please
+  username_available, username_problem, vault_status, vault_create, vault_unlock,
+  vault_change_pin`. Each one checks `auth.uid()` itself. Please
   check that every one of them does this correctly. `keep_alive`, `username_available` and
   `username_problem` can also be called while signed out, by design.
+- **Locked notes (end-to-end encrypted).** Code: `src/lib/vault.ts`, `src/lib/locks.ts`,
+  `src/lib/biometric.ts`, migrations 16–17. A random 256-bit key (AES-GCM) seals message
+  text, checklist items, edit history, whiteboards and photo/video files on the device. The
+  key is wrapped by HKDF(PBKDF2-SHA256(PIN, 310k rounds) + a 32-byte server-held half). The
+  server keeps a SHA-256 of an HMAC "proof" of the PIN and returns the half only for the
+  right proof (`vault_unlock`), with growing waits after 5 wrong tries (`private.vault_try`).
+  A one-time recovery code (120 bits, PBKDF2 100k) wraps the key a second way. Face ID /
+  fingerprint uses a platform passkey's PRF output to wrap the key on that device only.
+  Known limits worth reviewing: someone with full database access could brute-force a short
+  PIN offline (the half and the proof hash are both there); names of locked notes/folders and
+  photo file names stay readable; notes with photos from before locking can't be locked.
+  Triggers refuse plain text in locked notes and wipe readable edit history when sealing.
 - **Edge functions** (`supabase/functions/`):
   - `media`: checks the caller's token, then reads the media row *as the caller*, so RLS
     decides access, then returns signed R2 links (uploads last 1 hour, views 6 hours).
