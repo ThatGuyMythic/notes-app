@@ -246,7 +246,7 @@ export function useFolderActivity(): Map<string, FolderActivity> | undefined {
     for (const e of entries) {
       const n = noteById.get(noteOfVersion.get(e.version_id) ?? '');
       if (!n) continue;
-      const text = e.type === 'checklist' ? `☑ ${e.body}` : e.body.replace(/\s+/g, ' ');
+      const text = n.locked ? '🔒 Locked' : e.type === 'checklist' ? `☑ ${e.body}` : e.body.replace(/\s+/g, ' ');
       bump(n.folder_id, e.created_at, n.is_central ? text : `${n.title}: ${text}`);
     }
     // roll activity up to parents for sorting (keep their own preview)

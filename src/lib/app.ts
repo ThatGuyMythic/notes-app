@@ -1,6 +1,7 @@
 // App-level wiring: the signed-in user, the sync engine, sending messages,
 // and the actions behind the hold menus.
-import { Vault } from './vault';
+import { LockedError, Vault } from './vault';
+import { lockFolderOps, lockNoteOps, openBoard, sealBoard, sealOps, unlockFolderOps, unlockNoteOps } from './locks';
 import { backend } from '../services/backend';
 import { folderNameProblem, nameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
 import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
@@ -8,7 +9,7 @@ import type { Entry, MediaDraft, Op, Pin, Prefs, Side } from '../shared/types';
 import { clearLocal, db, getMeta, setMeta } from './db';
 import { localLookup } from './lookup';
 import type { ViewFolder } from './folders';
-import { commit, SyncEngine } from './sync';
+import { commit, setSealer, SyncEngine } from './sync';
 import { MediaEngine } from './media/engine';
 import { mediaType, originalName } from './media/plan';
 import { type ExportScope, planExport, writeExport } from './export';
@@ -30,6 +31,21 @@ export const vault = new Vault({
   rpc: (fn, args) => backend.rpc(fn, args),
   vaultRow: async () => (backend.vaultRow ? backend.vaultRow() : null),
 });
+setSealer((ops) => sealOps(db, vault, ops));
+// locked notes lock again a minute after Kitt goes into the background
+if (typeof document !== 'undefined') {
+  let hiddenAt = 0;
+  let t: ReturnType<typeof setTimeout> | undefined;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      t = setTimeout(() => vault.lock(), 60_000);
+    } else {
+      clearTimeout(t);
+      if (hiddenAt && Date.now() - hiddenAt > 60_000) vault.lock();
+    }
+  });
+}
 
 let userId: string | null = null;
 export const currentUser = () => userId;
@@ -154,7 +170,17 @@ export async function sendMessage(text: string, ctx: Ctx, view: View, files: Fil
         });
   let undoable = false;
   if (plan.ops.length) {
-    const inverse = await commit(db, plan.ops, msgId, replyId);
+    let inverse: Op[];
+    try {
+      inverse = await commit(db, plan.ops, msgId, replyId);
+    } catch (err) {
+      // a locked note while the vault is shut, or a photo for a locked note
+      const reply = err instanceof LockedError ? 'That’s a locked note. Unlock it, then send again.' : (err as Error).message;
+      if (replyId !== undefined) await db.replies.update(replyId, { text: reply, status: 'error', open: undefined });
+      else await db.replies.add({ thread: view.thread, msgId, echo: text.trim(), text: reply, status: 'error', created_at: new Date(Date.now() + 1).toISOString() });
+      undoOffer.set(null);
+      return { ...plan, ok: false, reply };
+    }
     sync.kick();
     if (plan.ok) for (const d of drafts) await media.addOriginal(d, d.file);
     const rec = plan.ok ? undoRecordFor(msgId, plan.ops, inverse, view.thread, replyId) : null;
@@ -392,7 +418,9 @@ export async function editChecklist(entry: Entry, text: string) {
   const name = lines.shift();
   if (!name) return 'A checklist needs a list name on the first line.';
   const wanted = lines.map((l) => l.replace(/^-\s?/, '').trim()).filter(Boolean);
-  const current = (await db.entry_items.where('entry_id').equals(entry.id).toArray()).sort((a, b) => a.position - b.position);
+  const current = await Promise.all(
+    (await db.entry_items.where('entry_id').equals(entry.id).toArray()).sort((a, b) => a.position - b.position).map(async (i) => ({ ...i, text: await vault.open(i.text) })),
+  );
   const now = new Date().toISOString();
   const ops: Op[] = [{ t: 'entries', op: 'update', row: { id: entry.id, body: name, edited_at: now } }];
   const pool = [...current];
@@ -427,6 +455,16 @@ export async function toggleItem(id: string) {
   const item = await db.entry_items.get(id);
   if (!item) return null;
   return run([{ t: 'entry_items', op: 'update', row: { id, done: !item.done } }]);
+}
+
+/** Locks or unlocks a note or folder (the vault must be open). Returns a problem, or null. */
+export async function setLock(kind: 'note' | 'folder', id: string, locked: boolean): Promise<string | null> {
+  const make = kind === 'note' ? (locked ? lockNoteOps : unlockNoteOps) : locked ? lockFolderOps : unlockFolderOps;
+  const ops = await make(db, vault, id);
+  if (typeof ops === 'string') return ops;
+  await commit(db, ops, uuid());
+  sync.kick();
+  return null;
 }
 
 export async function savePrefs(patch: Prefs) {
@@ -509,6 +547,7 @@ export async function myName(): Promise<string> {
 export async function downloadNoteText(noteId: string) {
   const note = await db.notes.get(noteId);
   if (!note) return 'Note not found.';
+  if (note.locked && !vault.isOpen) return 'That note is locked. Unlock it first.';
   const v = await localLookup(db, env().userId).currentVersion(noteId);
   if (!v) return 'That note is empty.';
   const entries = (await db.entries.where('version_id').equals(v.id).toArray()).sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -521,10 +560,11 @@ export async function downloadNoteText(noteId: string) {
   const { transcriptText, saveTextFile, isDateMark } = await import('./transcript/text');
   const msgs: { side: 'left' | 'right'; text: string; who: string }[] = [];
   for (const e of entries) {
-    let text = plainText(e.body, false);
+    let text = plainText(await vault.open(e.body), false);
     if (e.type === 'checklist') {
       const items = (await db.entry_items.where('entry_id').equals(e.id).toArray()).sort((a, b) => a.position - b.position);
-      text = [text, ...items.map((i) => `${i.done ? '[x]' : '[ ]'} ${i.text}`)].join('\n');
+      const lines = await Promise.all(items.map(async (i) => `${i.done ? '[x]' : '[ ]'} ${await vault.open(i.text)}`));
+      text = [text, ...lines].join('\n');
     }
     if (e.type === 'media' && !text) text = '[photo or video]';
     const who = authors.size > 1 ? (e.author_id === env().userId ? me : people.get(e.author_id) ?? 'Someone') : e.side === 'left' ? them : me;
@@ -617,6 +657,7 @@ export async function createWhiteboard(folderId: string, title: string) {
 }
 
 export async function saveWhiteboard(row: Parameters<typeof queueWhiteboardSave>[1]) {
+  if ((await db.notes.get(row.note_id))?.locked) row = { ...row, ...(await sealBoard(vault, row)) };
   await queueWhiteboardSave(db, row);
   sync.kick(1500);
 }
@@ -719,7 +760,11 @@ export async function shareLinkToNote(link: { title: string; url: string }, note
 
 /** A whiteboard as a PNG (loads the drawing tool only when there's a whiteboard to export). */
 async function drawWhiteboard(noteId: string): Promise<Blob | null> {
-  const wb = await db.whiteboards.get(noteId);
+  let wb = await db.whiteboards.get(noteId);
+  if (wb && (await db.notes.get(noteId))?.locked) {
+    if (!vault.isOpen) return null;
+    wb = await openBoard(vault, wb);
+  }
   const elements = ((wb?.scene_json.elements ?? []) as { isDeleted?: boolean }[]).filter((e) => !e.isDeleted);
   if (!wb || elements.length === 0) return null;
   const { exportToBlob } = await import('@excalidraw/excalidraw');
@@ -740,7 +785,7 @@ async function drawWhiteboard(noteId: string): Promise<Blob | null> {
 
 /** Export a note, a folder or everything as a zip (shows progress as toasts). */
 export async function exportZip(scope: ExportScope) {
-  const plan = await planExport(db, scope);
+  const plan = await planExport(db, scope, vault);
   if (plan.mediaCount) toast(`Preparing export… 0 of ${plan.mediaCount} photos and videos`);
   let last = 0;
   const r = await writeExport(

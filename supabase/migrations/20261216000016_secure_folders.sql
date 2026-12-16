@@ -340,3 +340,46 @@ begin
   return new;
 end $$;
 create trigger b_lock before insert on public.folder_members for each row execute function private.members_lock_rules();
+
+
+-- Reminders from locked notes don't show their (sealed) text.
+drop function public.reminder_candidates();
+create function public.reminder_candidates()
+returns table (
+  date_id uuid, version_id uuid, start_date date, end_date date, start_time time, end_time time,
+  repeats_yearly boolean, repeat text, repeat_until date, reminder_offset integer, created_at timestamptz,
+  note_id uuid, note_title text, is_central boolean, folder_id uuid, folder_name text,
+  entry_body text, recipients jsonb
+)
+language sql stable security definer set search_path = '' as $$
+  select d.id, d.version_id, d.start_date, d.end_date, d.start_time, d.end_time,
+         d.repeats_yearly, d.repeat, d.repeat_until, d.reminder_offset, d.created_at,
+         n.id, n.title, n.is_central, f.id, f.name,
+         -- a locked note's text is sealed: the reminder says only that it's from a locked note
+         case when n.locked then '🔒 Locked note' else e.body end,
+         (
+           select coalesce(jsonb_agg(jsonb_build_object('user_id', u.uid, 'prefs', coalesce(s.prefs, '{}'::jsonb))), '[]'::jsonb)
+           from unnest(private.folder_member_ids(f.id)) as u(uid)
+           left join public.settings s on s.user_id = u.uid
+           where not exists (
+             with recursive chain(id, parent_folder_id, depth) as (
+               select f.id, f.parent_folder_id, 0
+               union all
+               select p.id, p.parent_folder_id, c.depth + 1
+               from public.folders p join chain c on p.id = c.parent_folder_id where c.depth < 64
+             )
+             select 1 from chain c join public.folder_members m on m.folder_id = c.id
+             where m.user_id = u.uid and m.reminders_opt_out
+           )
+         )
+  from public.note_dates d
+  join public.note_versions v on v.id = d.version_id
+  join public.notes n on n.id = v.note_id
+  join public.folders f on f.id = n.folder_id
+  left join public.entries e on e.id = d.entry_id
+  where d.reminder
+    and (d.repeat_until is null or d.repeat_until >= current_date - 3)
+    and (d.repeats_yearly or d.repeat is not null or d.start_date between current_date - 3 and current_date + 400);
+$$;
+revoke all on function public.reminder_candidates() from public, anon, authenticated;
+grant execute on function public.reminder_candidates() to service_role;

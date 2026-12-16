@@ -82,7 +82,13 @@ export function noteMarkdown(
 }
 
 /** Work out every file in the export (media is listed, fetched later). */
-export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ files: ExportFile[]; name: string; mediaCount: number }> {
+/** Opens sealed text from locked notes (the vault), when it's open. */
+export interface Opener {
+  isOpen: boolean;
+  open(sealed: string): Promise<string>;
+}
+
+export async function planExport(d: LocalDb, scope: ExportScope, opener?: Opener): Promise<{ files: ExportFile[]; name: string; mediaCount: number }> {
   const folders = await d.folders.toArray();
   const byId = new Map(folders.map((f) => [f.id, f]));
   const pathOf = (f: Folder): string => {
@@ -141,13 +147,26 @@ export async function planExport(d: LocalDb, scope: ExportScope): Promise<{ file
     const title = n.is_central ? `${f.name} — chat` : n.title ?? 'Untitled';
     const vs = versions.filter((v) => v.note_id === n.id);
     const vIds = new Set(vs.map((v) => v.id));
-    const es = entries.filter((e) => vIds.has(e.version_id));
+    let es = entries.filter((e) => vIds.has(e.version_id));
     const eIds = new Set(es.map((e) => e.id));
-    const md = noteMarkdown(title, dir, vs, es, items.filter((i) => eIds.has(i.entry_id)), media.filter((m) => m.entry_id && eIds.has(m.entry_id)), n.type, dates.filter((d) => d.entry_id && eIds.has(d.entry_id)));
+    let its = items.filter((i) => eIds.has(i.entry_id));
     const mdName = unique(`${dir}/${n.is_central ? 'Chat' : safe(n.title ?? 'Untitled')}.md`);
+    // a locked note goes in readable only while it's unlocked
+    if (n.locked && !opener?.isOpen) {
+      files.push({ name: mdName, text: `# ${title}\n\n*${dir}*\n\n🔒 This note is locked. Unlock it in Kitt before exporting to include what's in it.\n` });
+      continue;
+    }
+    if (n.locked && opener) {
+      es = await Promise.all(es.map(async (e) => ({ ...e, body: await opener.open(e.body) })));
+      its = await Promise.all(its.map(async (i) => ({ ...i, text: await opener.open(i.text) })));
+    }
+    const md = noteMarkdown(title, dir, vs, es, its, media.filter((m) => m.entry_id && eIds.has(m.entry_id)), n.type, dates.filter((d) => d.entry_id && eIds.has(d.entry_id)));
     files.push({ name: mdName, text: md });
     if (n.type === 'whiteboard') {
-      const wb = await d.whiteboards.get(n.id);
+      let wb = await d.whiteboards.get(n.id);
+      if (wb && n.locked && opener && typeof (wb.scene_json as { sealed?: string }).sealed === 'string') {
+        wb = { ...wb, scene_json: JSON.parse(await opener.open((wb.scene_json as { sealed: string }).sealed)), preview_image: wb.preview_image ? await opener.open(wb.preview_image) : null };
+      }
       const base = mdName.replace(/\.md$/, '');
       files.push({
         name: `${base}.excalidraw`,

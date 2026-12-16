@@ -23,7 +23,7 @@ export function FolderIcon({ color, glyph, shared, size = 56 }: { color: string;
 }
 
 export function FolderTile(p: {
-  name: string; color: string; glyph?: string | null; shared?: boolean; pinned?: boolean; sub?: string; onTap(): void; onHold(): void;
+  name: string; color: string; glyph?: string | null; shared?: boolean; pinned?: boolean; locked?: boolean; sub?: string; onTap(): void; onHold(): void;
   /** Drag-to-order props (computer), and whether this one is being moved. */
   extra?: Record<string, unknown>; lifted?: boolean;
 }) {
@@ -34,6 +34,7 @@ export function FolderTile(p: {
       <span className="ft-name">
         {p.pinned && <Icon name="pin" size={10} />}
         {p.name}
+        {p.locked && <span className="lock-badge" aria-label="locked">🔒</span>}
       </span>
       {p.sub && <span className="ft-sub">{p.sub}</span>}
     </div>

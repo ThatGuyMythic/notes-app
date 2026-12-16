@@ -100,6 +100,7 @@ export async function search(d: LocalDb, term: string, filters: SearchFilters = 
     for (const e of entries) {
       if (type === 'text' && e.type !== 'text') continue;
       if (type === 'checklists' && e.type !== 'checklist') continue;
+      if (e.body.startsWith('kitt1:')) continue; // locked notes are never searched inside
       const body = plainText(e.body, false);
       const at = body.toLowerCase().indexOf(q);
       if (at < 0) continue;
@@ -115,6 +116,7 @@ export async function search(d: LocalDb, term: string, filters: SearchFilters = 
     }
     if (type === 'all' || type === 'checklists') {
       for (const i of items) {
+        if (i.text.startsWith('kitt1:')) continue;
         const at = i.text.toLowerCase().indexOf(q);
         if (at < 0) continue;
         const e = entryById.get(i.entry_id);

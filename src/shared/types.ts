@@ -21,6 +21,8 @@ export interface Folder {
   pinned: boolean;
   is_shared: boolean;
   is_main: boolean;
+  /** Locked: everything in it is sealed (see src/lib/locks.ts). */
+  locked?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -52,6 +54,8 @@ export interface Note {
   search_query?: string | null;
   /** Messages taken out of a gathering note (they stay where they were written). */
   search_hidden?: string[];
+  /** Locked: its contents are sealed and need the PIN (see src/lib/locks.ts). */
+  locked?: boolean;
   created_at: string;
   updated_at: string;
 }

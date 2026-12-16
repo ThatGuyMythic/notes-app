@@ -3,7 +3,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { addDateToDays, toast } from '../lib/app';
+import { addDateToDays, toast, vault } from '../lib/app';
 import { db } from '../lib/db';
 import { addDays, describeDate, monthGrid, occurrenceStart, occursOn, parseYmd, ymd } from '../shared/dates';
 import { folderPath } from '../shared/resolver';
@@ -77,7 +77,10 @@ export function CalendarScreen({ day: openDay }: { day?: string }) {
       if (!v || !note || !folder) continue;
       const all = (perNote.get(note.id) ?? []).sort((a, b) => a.version_number - b.version_number);
       const versionLabel = all.length > 1 ? `v${all.findIndex((x) => x.id === v.id) + 1}` : null;
-      dated.push({ date: d, note, folder, entry: d.entry_id ? eById.get(d.entry_id) : undefined, versionLabel });
+      let entry = d.entry_id ? eById.get(d.entry_id) : undefined;
+      // a locked note's text: shown only once it's been opened with the PIN
+      if (entry && note.locked) entry = { ...entry, body: vault.peek(entry.body) ?? '🔒 Locked' };
+      dated.push({ date: d, note, folder, entry, versionLabel });
     }
     return { dated, notes, folders };
   }, []);

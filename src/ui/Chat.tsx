@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   currentUser, deleteDate, deleteEntry, undoMessage, undoOffer, UNDO_BUTTON_MS, editCaption, editChecklist, editTextEntry, media, sendMessage, setEntrySide, toast, toggleItem,
-  setGathered,
+  setGathered, vault,
 } from '../lib/app';
 import { db, type Reply } from '../lib/db';
 import type { Ctx } from '../shared/resolver';
@@ -12,6 +12,8 @@ import type { Entry, EntryItem, Folder, Media, NoteDate, Side } from '../shared/
 import { describeDate } from '../shared/dates';
 import { fromEditable, hasLinks, type LinkDraft, plainText, segments, toEditable } from '../shared/links';
 import { Icon } from './Icon';
+import { LockedPanel, useVaultOpen } from './Locks';
+import { isSealed } from '../lib/vault';
 import { embedUrl } from './Links';
 import { Composer } from './Composer';
 import { timeLabel, useHold, useNameOf, usePrefs } from './hooks';
@@ -122,15 +124,23 @@ export function Chat(p: ChatProps) {
     };
   }, [editing, shared]);
 
+  const vaultOpen = useVaultOpen();
   const data = useLiveQuery(async () => {
     let entries: Entry[] = [];
     let items: EntryItem[] = [];
+    const thisNote = p.noteId ? await db.notes.get(p.noteId) : undefined;
+    // a locked note: nothing to show until the PIN opens it
+    if (thisNote?.locked && !vault.isOpen) return { locked: true as const, name: thisNote.is_central ? null : thisNote.title };
     if (p.noteId) {
       const versions = await db.note_versions.where('note_id').equals(p.noteId).toArray();
       const v = versions.find((x) => x.id === p.versionId) ?? versions.find((x) => x.is_current) ?? versions[0];
       if (v) {
         entries = await db.entries.where('version_id').equals(v.id).toArray();
         items = await db.entry_items.where('entry_id').anyOf(entries.map((e) => e.id)).toArray();
+      }
+      if (thisNote?.locked) {
+        entries = await Promise.all(entries.map(async (e) => (isSealed(e.body) ? { ...e, body: await vault.open(e.body) } : e)));
+        items = await Promise.all(items.map(async (i) => (isSealed(i.text) ? { ...i, text: await vault.open(i.text) } : i)));
       }
     }
     // a gathering note: every message elsewhere with its word (in the current version of its note)
@@ -148,9 +158,9 @@ export function Chat(p: ChatProps) {
       for (const e of allEntries) {
         const nid = current.get(e.version_id);
         if (!nid) continue;
-        if (!plainText(e.body, false).toLowerCase().includes(q) && !itemHit.has(e.id)) continue;
         const src = noteById.get(nid);
-        if (!src) continue;
+        if (!src || src.locked) continue; // locked notes are never gathered
+        if (!plainText(e.body, false).toLowerCase().includes(q) && !itemHit.has(e.id)) continue;
         const folder = p.folders.find((f) => f.id === src.folder_id);
         const where = folder ? folderPath(folder.id, p.folders).join(' › ') : 'a folder';
         sources.set(e.id, { label: src.is_central ? where : `${where} › ${src.title}`, folderId: src.folder_id, noteId: src.id, central: src.is_central });
@@ -162,8 +172,10 @@ export function Chat(p: ChatProps) {
     const replies = await db.replies.where('thread').equals(p.thread).toArray();
     const mediaRows = await db.media.where('entry_id').anyOf(shownIds.filter((e) => e.type === 'media').map((e) => e.id)).toArray();
     const dates = shownIds.length ? await db.note_dates.where('entry_id').anyOf(shownIds.map((e) => e.id)).toArray() : [];
-    return { entries, items, replies, mediaRows, dates, gathered, hidden, sources, query: note?.search_query ?? null };
-  }, [p.noteId, p.versionId, p.thread, p.folders]);
+    return { locked: false as const, entries, items, replies, mediaRows, dates, gathered, hidden, sources, query: note?.search_query ?? null };
+  }, [p.noteId, p.versionId, p.thread, p.folders, vaultOpen]);
+  const shut = data?.locked ? data : null;
+  const open = data && !data.locked ? data : undefined;
 
   // bubbles only redraw when their own content changes; their buttons call the latest handlers
   const latest = useRef({ hold: (_e: Entry) => {}, toggle: (_id: string) => {}, done: (_e: Entry, _t: string | null) => {} });
@@ -180,22 +192,22 @@ export function Chat(p: ChatProps) {
   };
 
   const list: Item[] = [
-    ...(data?.entries ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e })),
-    ...(data?.gathered ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e, from: data!.sources.get(e.id) })),
-    ...(data?.replies ?? []).map((r): Item => ({ kind: 'reply', at: r.created_at, reply: r })),
+    ...(open?.entries ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e })),
+    ...(open?.gathered ?? []).map((e): Item => ({ kind: 'entry', at: e.created_at, entry: e, from: open!.sources.get(e.id) })),
+    ...(open?.replies ?? []).map((r): Item => ({ kind: 'reply', at: r.created_at, reply: r })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
-  const mediaOf = (id: string) => (data?.mediaRows ?? []).filter((m) => m.entry_id === id);
-  const itemsOf = (id: string) => (data?.items ?? []).filter((i) => i.entry_id === id).sort((a, b) => a.position - b.position);
-  const datesOf = (id: string) => (data?.dates ?? []).filter((d) => d.entry_id === id).sort((a, b) => a.start_date.localeCompare(b.start_date));
-  const mergeEntry = data?.entries.find((e) => e.id === mergeId);
+  const mediaOf = (id: string) => (open?.mediaRows ?? []).filter((m) => m.entry_id === id);
+  const itemsOf = (id: string) => (open?.items ?? []).filter((i) => i.entry_id === id).sort((a, b) => a.position - b.position);
+  const datesOf = (id: string) => (open?.dates ?? []).filter((d) => d.entry_id === id).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const mergeEntry = open?.entries.find((e) => e.id === mergeId);
   const mergeText = mergeEntry ? plainText(mergeEntry.body) || 'date' : '';
 
   // stay pinned to the bottom unless the user scrolled up
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [list.length, data]);
+  }, [list.length, open]);
   useEffect(() => {
     stick.current = true;
     setMergeId(null);
@@ -245,10 +257,10 @@ export function Chat(p: ChatProps) {
     ]);
   }
   function showRemoved() {
-    const rows = data?.hidden ?? [];
+    const rows = open?.hidden ?? [];
     ui.actions(
       rows.length ? 'Taken out of this note' : 'Nothing taken out',
-      rows.map((e) => ({ label: plainText(e.body, false).slice(0, 70) || 'Message', hint: `Put back · ${data?.sources.get(e.id)?.label ?? ''}`, run: () => void setGathered(p.noteId!, e.id, true) })),
+      rows.map((e) => ({ label: plainText(e.body, false).slice(0, 70) || 'Message', hint: `Put back · ${open?.sources.get(e.id)?.label ?? ''}`, run: () => void setGathered(p.noteId!, e.id, true) })),
     );
   }
 
@@ -298,6 +310,16 @@ export function Chat(p: ChatProps) {
     ]);
   }
 
+  if (shut)
+    return (
+      <div className="chat">
+        <div className="thread">
+          {p.header}
+          <LockedPanel name={shut.name} />
+        </div>
+      </div>
+    );
+
   return (
     <div className="chat">
       <div
@@ -309,17 +331,17 @@ export function Chat(p: ChatProps) {
         }}
       >
         {p.header}
-        {data?.query && (
+        {open?.query && (
           <div className="gather-bar" role="status">
             <Icon name="search" size={15} />
             <span>
-              Gathering every chat with <b>“{data.query}”</b> · {data.gathered.length}
+              Gathering every chat with <b>“{open.query}”</b> · {open.gathered.length}
             </span>
-            {data.hidden.length > 0 && <button className="link-btn" onClick={showRemoved}>{data.hidden.length} taken out</button>}
+            {open.hidden.length > 0 && <button className="link-btn" onClick={showRemoved}>{open.hidden.length} taken out</button>}
           </div>
         )}
         <div className="spacer" />
-        {data && list.length === 0 && p.empty}
+        {open && list.length === 0 && p.empty}
         {list.map((it, i) =>
           it.kind === 'entry' ? (
             <Bubble
@@ -605,8 +627,10 @@ function LinkCard({ body }: { body: string }) {
 /** Every version of a bubble, newest first, with who wrote each and when. */
 function EditsSheet({ entry, canRestore, onRestore, onClose }: { entry: Entry; canRestore: boolean; onRestore(body: string): void; onClose: () => void }) {
   const ui = useUi();
-  const live = useLiveQuery(() => db.entries.get(entry.id), [entry.id]) ?? entry;
-  const edits = useLiveQuery(() => db.entry_edits.where('entry_id').equals(entry.id).toArray(), [entry.id]) ?? [];
+  // (opened, for a locked note: the vault is open whenever its bubbles are showing)
+  const opened = async <T extends { body: string }>(x: T): Promise<T> => ({ ...x, body: await vault.open(x.body).catch(() => '🔒') });
+  const live = useLiveQuery(async () => { const e = await db.entries.get(entry.id); return e && opened(e); }, [entry.id]) ?? entry;
+  const edits = useLiveQuery(async () => Promise.all((await db.entry_edits.where('entry_id').equals(entry.id).toArray()).map(opened)), [entry.id]) ?? [];
   const nameOf = useNameOf();
   const people = useLiveQuery(() => db.profiles.toArray(), []) ?? [];
   const names = new Map(people.map((p) => [p.id, nameOf(p.id, p.display_name, p.username)]));

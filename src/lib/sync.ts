@@ -34,9 +34,16 @@ function overlap() {
 }
 const PULL_TABLES: SyncedTable[] = ['profiles', 'settings', 'folders', 'notes', 'note_versions', 'entries', 'entry_items', 'media', 'note_dates', 'whiteboards', 'link_folders', 'saved_links', 'entry_edits'];
 
-/** Writes ops locally and queues them for the server, in one local transaction. */
+/** Seals text bound for locked notes (set by the app; see src/lib/locks.ts). */
+let sealer: ((ops: Op[]) => Promise<Op[]>) | null = null;
+export function setSealer(fn: typeof sealer) {
+  sealer = fn;
+}
+
 /** Writes ops locally and queues them for the server. Returns the ops that would reverse them. */
-export async function commit(d: LocalDb, ops: Op[], msgId: string, replyId?: number): Promise<Op[]> {
+export async function commit(d: LocalDb, ops0: Op[], msgId: string, replyId?: number): Promise<Op[]> {
+  // (sealing is done first: the local transaction can't wait on encryption)
+  const ops = sealer ? await sealer(ops0) : ops0;
   const tables = [...DATA_TABLES.map((t) => (d as any)[t]), d.outbox];
   return d.transaction('rw', tables, async () => {
     const inverse = await applyOps(d, ops);

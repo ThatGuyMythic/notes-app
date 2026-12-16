@@ -25,6 +25,7 @@ import { formatBytes } from '../lib/media/plan';
 import { BottomBar, NavButton } from './nav';
 import { PinChips } from './Pins';
 import { WhiteboardScreen } from './Whiteboard';
+import { LockSettings, toggleLock } from './Locks';
 import { openSavedLink } from './Links';
 import { BellButton, NotificationSettings } from './Notifications';
 import { type SheetAction, useUi, Sheet } from './ui';
@@ -74,10 +75,21 @@ function useFolderMenu() {
       ? []
       : [
           ...(f.shared || f.joined ? [{ label: 'People', run: () => ui.show(<MembersSheet folder={f} onClose={ui.close} />) }] : []),
-          ...(!f.joined || f.owner_id === me ? [{ label: f.is_shared ? 'Invite friends…' : 'Share…', run: () => ui.show(<ShareSheet folder={f} onClose={ui.close} />) }] : []),
+          ...((!f.joined || f.owner_id === me) && !f.locked ? [{ label: f.is_shared ? 'Invite friends…' : 'Share…', run: () => ui.show(<ShareSheet folder={f} onClose={ui.close} />) }] : []),
         ];
+    const parentLocked = !!folders.find((x) => x.id === f.parent_folder_id)?.locked;
+    const lock: SheetAction[] =
+      f.is_main || f.shared || f.joined
+        ? []
+        : [{
+            label: f.locked ? 'Take the lock off' : 'Lock',
+            disabled: f.locked && parentLocked,
+            hint: f.locked ? (parentLocked ? 'the folder it’s in is locked' : undefined) : 'Keep everything in it behind your PIN',
+            run: () => toggleLock(ui, 'folder', f.id, f.name, !f.locked),
+          }];
     ui.actions(f.name, [
       ...sharing,
+      ...lock,
       {
         label: f.joined ? 'Rename (just for me)' : 'Rename',
         run: async () => {
@@ -141,8 +153,19 @@ function useNoteMenu() {
   const ui = useUi();
   return (n: Note, folders: Folder[], after?: () => void, extra: SheetAction[] = []) => {
     const done = (err: string | null) => err && toast(err);
+    const folder = folders.find((f) => f.id === n.folder_id) as (Folder & { shared?: boolean }) | undefined;
+    const lock: SheetAction[] =
+      n.is_central || folder?.shared || folder?.is_shared
+        ? []
+        : [{
+            label: n.locked ? 'Take the lock off' : 'Lock',
+            disabled: n.locked && !!folder?.locked,
+            hint: n.locked ? (folder?.locked ? 'the folder it’s in is locked' : undefined) : 'Keep it behind your PIN',
+            run: () => toggleLock(ui, 'note', n.id, n.title ?? 'note', !n.locked),
+          }];
     ui.actions(n.title ?? 'central', [
       ...extra,
+      ...lock,
       ...(n.search_query
         ? [{
             label: 'Stop gathering',
@@ -235,7 +258,7 @@ function Sticky({
       style={{ '--sticky': note.color || AUTO_STICKY[h % AUTO_STICKY.length], '--tilt': `${tilt}deg` } as React.CSSProperties}
       role="button"
       tabIndex={0}
-      aria-label={`Note ${note.title}${note.pinned ? ', pinned' : ''}`}
+      aria-label={`Note ${note.title}${note.pinned ? ', pinned' : ''}${note.locked ? ', locked' : ''}`}
       onKeyDown={(e) => e.key === 'Enter' && onTap()}
       {...hold}
       onPointerDown={(e) => {
@@ -244,8 +267,12 @@ function Sticky({
       }}
     >
       {note.pinned && <span className="sticky-pin"><Icon name="pin" size={12} /></span>}
-      {board?.preview_image && <img className="sticky-board" src={board.preview_image} alt="" draggable={false} />}
-      <span className="sticky-title">{note.type === 'whiteboard' && !board?.preview_image ? <Icon name="board" size={12} /> : null}{note.title}</span>
+      {board?.preview_image && !note.locked && <img className="sticky-board" src={board.preview_image} alt="" draggable={false} />}
+      <span className="sticky-title">
+        {note.type === 'whiteboard' && (note.locked || !board?.preview_image) ? <Icon name="board" size={12} /> : null}
+        {note.title}
+        {note.locked && <span className="lock-badge" aria-label="locked">🔒</span>}
+      </span>
     </div>
   );
 }
@@ -679,6 +706,7 @@ export function FoldersTab() {
               glyph={f.avatar}
               shared={f.shared}
               pinned={f.pinned}
+              locked={f.locked}
               onTap={() => !drag.justDropped() && ui.push({ name: 'folder', id: f.id })}
               onHold={() => menu(f, folders)}
               extra={drag.props(f.id)}
@@ -932,7 +960,7 @@ export function NoteScreen({ id, version: openVersion }: { id: string; version?:
           <div className="crumbs">
             {folder && <button className="crumb" onClick={() => ui.push({ name: 'folder', id: folder.id })}>{folderPath(folder.id, folders).join(' › ')} ›</button>}
           </div>
-          <h1>{note.title ?? 'central'}</h1>
+          <h1>{note.title ?? 'central'}{note.locked && <span className="lock-badge" aria-label="locked" title="Locked">🔒</span>}</h1>
         </div>
         <SyncDot />
         {canVersion && (
@@ -1303,6 +1331,8 @@ export function SettingsScreen() {
             {!persisted && <button className="btn" onClick={async () => setPersisted(await requestPersistence())}>Ask to keep data</button>}
           </div>
         </section>
+
+        <LockSettings />
 
         <section>
           <h4>Account</h4>

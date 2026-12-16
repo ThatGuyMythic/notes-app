@@ -2,7 +2,9 @@
 // with a small preview picture for lists and its text kept for search.
 import { useLiveQuery } from 'dexie-react-hooks';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { addWhiteboardImage, createWhiteboard, media, saveWhiteboard, toast } from '../lib/app';
+import { addWhiteboardImage, createWhiteboard, media, saveWhiteboard, toast, vault } from '../lib/app';
+import { openBoard } from '../lib/locks';
+import { LockedPanel, useVaultOpen } from './Locks';
 import { db } from '../lib/db';
 import { sceneText } from '../lib/whiteboards';
 import { folderPath } from '../shared/resolver';
@@ -19,6 +21,7 @@ export function WhiteboardScreen({ note, menu }: { note: Note; menu(): void }) {
   const folders = useMyFolders() ?? [];
   const folder = folders.find((f) => f.id === note.folder_id);
   const board = useLiveQuery(() => db.whiteboards.get(note.id), [note.id]);
+  const open = useVaultOpen();
   return (
     <div className="screen whiteboard-screen">
       <header className="top">
@@ -27,19 +30,21 @@ export function WhiteboardScreen({ note, menu }: { note: Note; menu(): void }) {
           <div className="crumbs">
             {folder && <button className="crumb" onClick={() => ui.push({ name: 'folder', id: folder.id })}>{folderPath(folder.id, folders).join(' › ')} ›</button>}
           </div>
-          <h1>{note.title}</h1>
+          <h1>{note.title}{note.locked && <span className="lock-badge" aria-label="locked" title="Locked">🔒</span>}</h1>
         </div>
         <button className="icon-btn" aria-label="Whiteboard options" onClick={menu}><Icon name="more" /></button>
         <NavButton />
       </header>
       <div className="wb-host">
-        {board === undefined ? (
+        {note.locked && !open ? (
+          <LockedPanel name={note.title} />
+        ) : board === undefined ? (
           <div className="empty"><p>Loading…</p></div>
         ) : board === null ? (
           <div className="empty"><p>This whiteboard hasn’t synced to this device yet.</p></div>
         ) : (
           <Suspense fallback={<div className="empty"><p>Opening the whiteboard…</p></div>}>
-            <BoardHost noteId={note.id} folders={folders} />
+            <BoardHost key={String(open)} noteId={note.id} folders={folders} />
           </Suspense>
         )}
       </div>
@@ -55,7 +60,9 @@ function BoardHost({ noteId }: { noteId: string; folders: Folder[] }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const row = await db.whiteboards.get(noteId);
+      const stored = await db.whiteboards.get(noteId);
+      // (a locked board is only opened here while the vault is open)
+      const row = stored && (stored.scene_json as { sealed?: string }).sealed ? await openBoard(vault, stored) : stored;
       const scene = row?.scene_json ?? {};
       fileMap.current = { ...(scene.files ?? {}) };
       const files: any[] = [];
@@ -149,9 +156,9 @@ export function WhiteboardsTab() {
           return (
             <button key={note.id} className="wb-card" onClick={() => ui.push({ name: 'note', id: note.id })}>
               <span className="wb-thumb">
-                {board?.preview_image ? <img src={board.preview_image} alt="" /> : <Icon name="board" size={28} />}
+                {board?.preview_image && !note.locked ? <img src={board.preview_image} alt="" /> : <Icon name="board" size={28} />}
               </span>
-              <span className="wb-card-title">{note.title}</span>
+              <span className="wb-card-title">{note.title}{note.locked && <span className="lock-badge" aria-label="locked">🔒</span>}</span>
               <span className="wb-card-sub">
                 <span className="dot" style={{ background: f?.color }} /> {f ? folderPath(f.id, folders).join(' › ') : ''}
               </span>
