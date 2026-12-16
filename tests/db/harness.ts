@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,7 +7,7 @@ const root = join(__dirname, '..', '..', 'supabase');
 
 /** Fresh in-memory Postgres with the Supabase stand-in and every migration applied. */
 export async function freshDb() {
-  const db = new PGlite();
+  const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(readFileSync(join(root, 'tests', 'supabase_shim.sql'), 'utf8'));
   const dir = join(root, 'migrations');
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {

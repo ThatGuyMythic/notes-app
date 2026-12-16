@@ -1,5 +1,6 @@
 // App-level wiring: the signed-in user, the sync engine, sending messages,
 // and the actions behind the hold menus.
+import { Vault } from './vault';
 import { backend } from '../services/backend';
 import { folderNameProblem, nameProblem, noteTitleProblem, wouldCycle } from '../shared/naming';
 import { newFolderOps, newNoteOps, planMessage, type Ctx, type Env } from '../shared/resolver';
@@ -25,6 +26,10 @@ sync.onNewEntries = (rows) => {
   if (me && rows.some((r) => r.author_id !== me)) playSound('receive');
 };
 export const media = new MediaEngine(db, sync);
+export const vault = new Vault({
+  rpc: (fn, args) => backend.rpc(fn, args),
+  vaultRow: async () => (backend.vaultRow ? backend.vaultRow() : null),
+});
 
 let userId: string | null = null;
 export const currentUser = () => userId;
@@ -81,6 +86,7 @@ let stopRemote: (() => void) | null = null;
 /** Signed out. Keeps this device's notes when the sign-in simply expired (`keepData`),
  *  so unsent changes go up after signing in again as the same person. */
 export async function endSession(keepData = false) {
+  vault.lock();
   stopRemote?.();
   stopRemote = null;
   userId = null;

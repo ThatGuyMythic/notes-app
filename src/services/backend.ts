@@ -73,6 +73,8 @@ export interface Backend {
   onRemoteChange?(cb: () => void): () => void;
   /** Calls a server function (friends, sharing, edit locks). */
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
+  /** My vault's wrapped key and salts (for locked notes), or null before a PIN is set. */
+  vaultRow?(): Promise<{ salt: string; wrapped_key: string; recovery_salt: string; wrapped_key_recovery: string } | null>;
 }
 
 export interface AppNotification {
@@ -331,6 +333,12 @@ class SupabaseBackend implements Backend {
       sub.data.subscription.unsubscribe();
       void this.sb!.removeChannel(ch);
     };
+  }
+
+  async vaultRow() {
+    const { data, error } = await this.client.from('vaults').select('salt, wrapped_key, recovery_salt, wrapped_key_recovery').maybeSingle();
+    if (error) throw classify(error);
+    return data;
   }
 
   async rpc<T = unknown>(fn: string, args?: Record<string, unknown>) {

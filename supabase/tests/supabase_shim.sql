@@ -1,3 +1,6 @@
+-- Supabase keeps extensions in their own schema
+create schema if not exists extensions;
+grant usage on schema extensions to public;
 -- Test-only stand-in for the parts of Supabase the migration relies on.
 -- Never run this against a real Supabase project.
 create role anon nologin;
