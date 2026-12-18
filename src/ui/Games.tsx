@@ -1,7 +1,7 @@
 // Games: small games to play when bored or with friends. Each one is its own page in
 // public/games/<id>/, opened full screen inside Kitt. They run on the device (no server).
 import { useEffect, useState } from 'react';
-import { isAdmin, watchRoles } from '../lib/app';
+import { currentUser, isAdmin, myName, watchRoles } from '../lib/app';
 import { NavButton } from './nav';
 import { useUi } from './ui';
 
@@ -12,6 +12,10 @@ export interface Game {
   /** the page to open, under /games/ */
   path: string;
   cover?: string;
+  /** which corner Kitt's close button sits in (default right), to keep clear of the game's own buttons */
+  closeSide?: 'left' | 'right';
+  /** the game asks Kitt who's playing (see tellGameWhoIsPlaying) */
+  wantsPlayer?: boolean;
 }
 
 /** Games is admin-only while it's being tried out. To give it to everyone, return true here. */
@@ -24,6 +28,14 @@ export function useCanPlayGames() {
 }
 
 export const GAMES: Game[] = [
+  {
+    id: 'the-last-lantern',
+    title: 'The Last Lantern',
+    blurb: 'In development: grow a village, run the gates that open around it.',
+    path: '/games/the-last-lantern/index.html',
+    closeSide: 'left',
+    wantsPlayer: true,
+  },
   {
     id: 'spirit-realm',
     title: 'The Spirit Realm',
@@ -67,12 +79,17 @@ export function GameScreen({ id }: { id: string }) {
     document.body.classList.add('playing');
     return () => document.body.classList.remove('playing');
   }, [game]);
+  // answer the game when it asks who's playing
+  useEffect(() => {
+    if (!game?.wantsPlayer) return;
+    return tellGameWhoIsPlaying();
+  }, [game]);
   if (!game) return <NotYet />;
   return (
     <div className="game-screen">
       {!loaded && <div className="game-loading">Loading {game.title}…</div>}
       <iframe className="game-frame" src={game.path} title={game.title} onLoad={() => setLoaded(true)} allow="fullscreen; gamepad; autoplay" />
-      <button className="game-close" aria-label="Back to Kitt" onClick={() => ui.back()}>
+      <button className={`game-close${game.closeSide === 'left' ? ' left' : ''}`} aria-label="Back to Kitt" onClick={() => ui.back()}>
         ×
       </button>
     </div>
@@ -89,4 +106,21 @@ function NotYet() {
       <div className="empty"><p>Nothing here yet.</p></div>
     </div>
   );
+}
+
+/**
+ * A game in a frame says 'last-lantern-ready'; Kitt answers with the account playing and whether it's
+ * an admin (from the database role). Only same-site frames are answered. Returns a stop function.
+ */
+function tellGameWhoIsPlaying() {
+  const onMessage = async (event: MessageEvent) => {
+    if (event.origin !== location.origin || event.data?.type !== 'last-lantern-ready') return;
+    const frame = event.source as Window | null;
+    const userId = currentUser();
+    if (!frame || !userId) return;
+    const name = await myName().catch(() => '');
+    frame.postMessage({ type: 'kitt-player', userId, name, isAdmin: isAdmin() }, location.origin);
+  };
+  window.addEventListener('message', onMessage);
+  return () => window.removeEventListener('message', onMessage);
 }
