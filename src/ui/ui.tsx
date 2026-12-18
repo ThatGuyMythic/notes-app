@@ -15,7 +15,9 @@ export type Route =
   | { name: 'whiteboards' }
   | { name: 'links'; folder?: string }
   | { name: 'linkview'; id: string }
-  | { name: 'friends' };
+  | { name: 'friends' }
+  | { name: 'games' }
+  | { name: 'game'; id: string };
 
 export interface SheetAction {
   label: string;

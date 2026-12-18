@@ -1,3 +1,4 @@
+import { GameScreen, GamesScreen } from './Games';
 import { CalendarScreen } from './Calendar';
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -166,6 +167,8 @@ export function Shell() {
       {r.name === 'whiteboards' && <WhiteboardsTab />}
       {r.name === 'links' && <LinksScreen key={r.folder ?? 'top'} folderId={r.folder} />}
       {r.name === 'linkview' && <LinkViewScreen key={r.id} id={r.id} />}
+      {r.name === 'games' && <GamesScreen />}
+      {r.name === 'game' && <GameScreen key={r.id} id={r.id} />}
       <BottomBar />
       </div>
 

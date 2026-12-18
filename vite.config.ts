@@ -98,12 +98,20 @@ export default defineConfig({
         // web push (reminders) lives in public/push-sw.js
         importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
+        // games are pages of their own (opened inside Kitt), not Kitt's screens
+        navigateFallbackDenylist: [/^\/games\//],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // the whiteboard editor and its fonts load the first time a whiteboard opens, then stay cached
-        globIgnores: ['**/libheif*', 'fonts/**', '**/excalidraw*', 'ocr/**'],
+        globIgnores: ['**/libheif*', 'fonts/**', '**/excalidraw*', 'ocr/**', 'games/**'],
         manifestTransforms: [async (entries) => withoutWhiteboardChunks(entries)],
         // encoders are big: fetched the first time a photo is sent, then kept for offline
         runtimeCaching: [
+          {
+            // games: fetched the first time they're played, then kept for offline (and refreshed)
+            urlPattern: ({ url }) => url.pathname.startsWith('/games/'),
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'games', expiration: { maxEntries: 400 } },
+          },
           {
             // the text reader for transcripts (about 7 MB): fetched the first time it's used, then kept
             urlPattern: ({ url }) => url.pathname.startsWith('/ocr/'),

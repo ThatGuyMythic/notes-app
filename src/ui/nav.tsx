@@ -40,6 +40,7 @@ const TABS: { route: Route; label: string; icon: string }[] = [
   { route: { name: 'whiteboards' }, label: 'Whiteboards', icon: 'board' },
   { route: { name: 'links' }, label: 'Links', icon: 'links' },
   { route: { name: 'friends' }, label: 'Friends', icon: 'friends' },
+  { route: { name: 'games' }, label: 'Games', icon: 'game' },
   { route: { name: 'settings' }, label: 'Settings', icon: 'settings' },
 ];
 
@@ -148,7 +149,7 @@ const BAR: { route: Route; label: string; icon: string }[] = [
   { route: { name: 'links' }, label: 'Links', icon: 'links' },
   { route: { name: 'friends' }, label: 'Friends', icon: 'friends' },
 ];
-const WITH_BAR = new Set(['folders', 'calendar', 'whiteboards', 'links', 'friends', 'settings', 'notifications']);
+const WITH_BAR = new Set(['folders', 'calendar', 'whiteboards', 'links', 'friends', 'settings', 'notifications', 'games']);
 
 export function BottomBar({ always = false }: { always?: boolean }) {
   const ui = useUi();
