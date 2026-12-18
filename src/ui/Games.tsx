@@ -79,6 +79,13 @@ export function GameScreen({ id }: { id: string }) {
     document.body.classList.add('playing');
     return () => document.body.classList.remove('playing');
   }, [game]);
+  // while playing, closing the tab (e.g. Ctrl+W while crouch-walking) asks "Leave site?" first
+  useEffect(() => {
+    if (!game) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [game]);
   // answer the game when it asks who's playing
   useEffect(() => {
     if (!game?.wantsPlayer) return;

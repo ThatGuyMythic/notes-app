@@ -29,7 +29,7 @@ with sync_playwright() as p:
         A.locator('.sidebar button', has_text='Games').first.click()
     A.wait_for_timeout(500)
     A.get_by_role('button', name='Play The Last Lantern').click()
-    A.wait_for_function("document.querySelector('iframe.game-frame')?.contentWindow?.lantern?.game?.scene?.isActive('testRoom')", timeout=30000)
+    A.wait_for_function("document.querySelector('iframe.game-frame')?.contentWindow?.lantern?.game?.scene?.isActive('arena')", timeout=30000)
     A.wait_for_timeout(1500)
     f = A.frame_locator('iframe.game-frame')
     print('admin button in game:', f.get_by_label('Admin').count() == 1)
