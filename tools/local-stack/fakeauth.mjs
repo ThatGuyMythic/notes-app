@@ -39,7 +39,9 @@ http.createServer(async (req, res) => {
     if (url.pathname === '/auth/v1/signup') {
       const b = await body(req);
       if (users.has(b.email)) return send(res, 422, { code: 422, msg: 'User already registered', error_code: 'user_already_exists' });
-      const u = { id: crypto.randomUUID(), email: b.email, password: b.password, meta: b.data ?? {} };
+      // (tests can pick the id: an email starting id-<uuid> signs up as that user)
+      const fixed = /^id-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/.exec(b.email ?? '');
+      const u = { id: fixed ? fixed[1] : crypto.randomUUID(), email: b.email, password: b.password, meta: b.data ?? {} };
       try { await pool.query('insert into auth.users (id, email, raw_user_meta_data) values ($1,$2,$3)', [u.id, u.email, u.meta]); }
       catch (e) { console.log('signup error', e.message); return send(res, 500, { code: 500, msg: 'Database error saving new user', error_code: 'unexpected_failure' }); }
       users.set(b.email, u);

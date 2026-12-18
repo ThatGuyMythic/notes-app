@@ -103,6 +103,7 @@ export async function startSession(id: string) {
   if (previous && previous !== id) await clearLocal();
   await setMeta('userId', id);
   userId = id;
+  void loadRoles(id);
   sync.kick(0);
   media.kick(1000);
   // other devices' changes arrive within a second or two instead of on the 30-second check
@@ -110,6 +111,31 @@ export async function startSession(id: string) {
   stopRemote = backend.onRemoteChange?.(() => sync.kick(400)) ?? null;
 }
 let stopRemote: (() => void) | null = null;
+
+// ---- account roles (admin-only features) ----
+let roles: string[] = [];
+const roleWatchers = new Set<() => void>();
+/** True when this account has the admin role (set in the database, not from the app). */
+export const isAdmin = () => roles.includes('admin');
+export function watchRoles(cb: () => void) {
+  roleWatchers.add(cb);
+  return () => void roleWatchers.delete(cb);
+}
+function setRoles(next: string[]) {
+  roles = next;
+  roleWatchers.forEach((cb) => cb());
+}
+async function loadRoles(id: string) {
+  // remembered on this device so admin features show offline and right away
+  const key = `kitt-roles:${id}`;
+  try { setRoles(JSON.parse(localStorage.getItem(key) ?? '[]')); } catch { setRoles([]); }
+  try {
+    const fresh = (await backend.myRoles?.()) ?? [];
+    if (userId !== id) return;
+    try { localStorage.setItem(key, JSON.stringify(fresh)); } catch { /* storage full or blocked */ }
+    setRoles(fresh);
+  } catch { /* offline: keep the remembered roles */ }
+}
 
 /** Signed out. Keeps this device's notes when the sign-in simply expired (`keepData`),
  *  so unsent changes go up after signing in again as the same person. */
@@ -119,6 +145,7 @@ export async function endSession(keepData = false) {
   stopRemote?.();
   stopRemote = null;
   userId = null;
+  setRoles([]);
   if (!keepData) await clearLocal();
 }
 

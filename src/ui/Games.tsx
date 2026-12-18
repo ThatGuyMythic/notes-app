@@ -1,6 +1,7 @@
 // Games: small games to play when bored or with friends. Each one is its own page in
 // public/games/<id>/, opened full screen inside Kitt. They run on the device (no server).
 import { useEffect, useState } from 'react';
+import { isAdmin, watchRoles } from '../lib/app';
 import { NavButton } from './nav';
 import { useUi } from './ui';
 
@@ -11,6 +12,15 @@ export interface Game {
   /** the page to open, under /games/ */
   path: string;
   cover?: string;
+}
+
+/** Games is admin-only while it's being tried out. To give it to everyone, return true here. */
+export const canPlayGames = () => isAdmin();
+/** Re-renders when this account's roles arrive. */
+export function useCanPlayGames() {
+  const [, bump] = useState(0);
+  useEffect(() => watchRoles(() => bump((n) => n + 1)), []);
+  return canPlayGames();
 }
 
 export const GAMES: Game[] = [
@@ -25,6 +35,7 @@ export const GAMES: Game[] = [
 
 export function GamesScreen() {
   const ui = useUi();
+  if (!useCanPlayGames()) return <NotYet />;
   return (
     <div className="screen">
       <header className="top">
@@ -47,14 +58,16 @@ export function GamesScreen() {
 /** A game, full screen, with a way back to Kitt. */
 export function GameScreen({ id }: { id: string }) {
   const ui = useUi();
-  const game = GAMES.find((g) => g.id === id);
+  const allowed = useCanPlayGames();
+  const game = allowed ? GAMES.find((g) => g.id === id) : undefined;
   const [loaded, setLoaded] = useState(false);
   // games keep the screen to themselves: no pinch-zoom or pull-to-refresh fighting them
   useEffect(() => {
+    if (!game) return;
     document.body.classList.add('playing');
     return () => document.body.classList.remove('playing');
-  }, []);
-  if (!game) return null;
+  }, [game]);
+  if (!game) return <NotYet />;
   return (
     <div className="game-screen">
       {!loaded && <div className="game-loading">Loading {game.title}…</div>}
@@ -62,6 +75,18 @@ export function GameScreen({ id }: { id: string }) {
       <button className="game-close" aria-label="Back to Kitt" onClick={() => ui.back()}>
         ×
       </button>
+    </div>
+  );
+}
+
+function NotYet() {
+  return (
+    <div className="screen">
+      <header className="top">
+        <h1>Games</h1>
+        <NavButton />
+      </header>
+      <div className="empty"><p>Nothing here yet.</p></div>
     </div>
   );
 }

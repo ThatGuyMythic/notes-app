@@ -75,6 +75,8 @@ export interface Backend {
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
   /** My vault's wrapped key and salts (for locked notes), or null before a PIN is set. */
   vaultRow?(): Promise<{ salt: string; wrapped_key: string; recovery_salt: string; wrapped_key_recovery: string } | null>;
+  /** My account's roles (like 'admin'), for features only some accounts get. */
+  myRoles?(): Promise<string[]>;
 }
 
 export interface AppNotification {
@@ -339,6 +341,12 @@ class SupabaseBackend implements Backend {
     const { data, error } = await this.client.from('vaults').select('salt, wrapped_key, recovery_salt, wrapped_key_recovery').maybeSingle();
     if (error) throw classify(error);
     return data;
+  }
+
+  async myRoles() {
+    const { data, error } = await this.client.from('app_roles').select('role');
+    if (error) throw classify(error);
+    return (data ?? []).map((r: { role: string }) => r.role);
   }
 
   async rpc<T = unknown>(fn: string, args?: Record<string, unknown>) {

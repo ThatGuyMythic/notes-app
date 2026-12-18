@@ -1,4 +1,5 @@
 // Top-right menu button and the tab menu that drops down from it.
+import { useCanPlayGames } from './Games';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { useMyFolders } from './hooks';
@@ -45,8 +46,11 @@ const TABS: { route: Route; label: string; icon: string }[] = [
 ];
 
 const same = (a: Route, b: Route) => a.name === b.name;
+/** (Games is only shown to the accounts trying it out.) */
+const tabsFor = (games: boolean) => TABS.filter((t) => t.route.name !== 'games' || games);
 
 function NavMenu() {
+  const games = useCanPlayGames();
   const nav = useContext(NavCtx)!;
   const ui = useUi();
   // keep it mounted briefly after closing so it can animate out
@@ -64,7 +68,7 @@ function NavMenu() {
     <div className={`nav-layer${nav.open ? '' : ' closing'}`}>
       <div className="nav-backdrop" onClick={() => nav.setOpen(false)} />
       <nav className="nav-menu" aria-label="Tabs">
-        {TABS.map((t, i) => (
+        {tabsFor(games).map((t, i) => (
           <button
             key={t.label}
             style={{ animationDelay: `${i * 22}ms` }}
@@ -85,6 +89,7 @@ function NavMenu() {
 
 /** Desktop sidebar: the tabs plus a folder tree (hidden on phones by CSS). */
 export function Sidebar() {
+  const games = useCanPlayGames();
   const ui = useUi();
   const folders = useMyFolders() ?? [];
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -125,7 +130,7 @@ export function Sidebar() {
     <aside className="sidebar" aria-label="Navigation">
       <div className="sidebar-title"><img src="/icon.svg" alt="" width="28" height="28" />Kitt</div>
       <nav className="sidebar-tabs">
-        {TABS.map((t) => (
+        {tabsFor(games).map((t) => (
           <button key={t.label} className={same(t.route, root) && ui.stack.length === 1 ? 'on' : ''} onClick={() => ui.reset(t.route)}>
             <Icon name={t.icon} size={18} />
             <span>{t.label}</span>
