@@ -107,7 +107,15 @@ export default defineConfig({
         // encoders are big: fetched the first time a photo is sent, then kept for offline
         runtimeCaching: [
           {
-            // games: fetched the first time they're played, then kept for offline (and refreshed)
+            // a game's page: the newest version when online (so updates show straight away),
+            // the saved copy when offline or the network is slow
+            urlPattern: ({ url }) => url.pathname.startsWith('/games/') && (url.pathname.endsWith('/') || url.pathname.endsWith('.html')),
+            handler: 'NetworkFirst',
+            options: { cacheName: 'games', networkTimeoutSeconds: 4, expiration: { maxEntries: 400 } },
+          },
+          {
+            // the rest of a game (code, pictures): kept for offline and refreshed in the background.
+            // A game's code files get a new name each release, so a fresh page always brings fresh code.
             urlPattern: ({ url }) => url.pathname.startsWith('/games/'),
             handler: 'StaleWhileRevalidate',
             options: { cacheName: 'games', expiration: { maxEntries: 400 } },
