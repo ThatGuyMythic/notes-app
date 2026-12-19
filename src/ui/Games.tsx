@@ -2,6 +2,7 @@
 // public/games/<id>/, opened full screen inside Kitt. They run on the device (no server).
 import { useEffect, useState } from 'react';
 import { currentUser, isAdmin, myName, watchRoles } from '../lib/app';
+import { backend } from '../services/backend';
 import { NavButton } from './nav';
 import { useUi } from './ui';
 
@@ -116,17 +117,40 @@ function NotYet() {
 }
 
 /**
- * A game in a frame says 'last-lantern-ready'; Kitt answers with the account playing and whether it's
- * an admin (from the database role). Only same-site frames are answered. Returns a stop function.
+ * Talking to a game in a frame (only same-site frames are answered):
+ *   'last-lantern-ready'     -> 'kitt-player': the account playing, whether it's an admin (from the
+ *                               database role), and the art drawn in the game's drawing tool
+ *   'last-lantern-save-art'  -> 'kitt-art-saved': saves a drawn picture (admins only; the database
+ *                               checks too)
+ * Returns a stop function.
  */
+const LANTERN = 'the-last-lantern';
 function tellGameWhoIsPlaying() {
   const onMessage = async (event: MessageEvent) => {
-    if (event.origin !== location.origin || event.data?.type !== 'last-lantern-ready') return;
+    if (event.origin !== location.origin) return;
     const frame = event.source as Window | null;
+    const data = event.data as { type?: string; requestId?: string; artId?: string; png?: string };
     const userId = currentUser();
     if (!frame || !userId) return;
-    const name = await myName().catch(() => '');
-    frame.postMessage({ type: 'kitt-player', userId, name, isAdmin: isAdmin() }, location.origin);
+    const reply = (message: Record<string, unknown>) => frame.postMessage(message, location.origin);
+
+    if (data?.type === 'last-lantern-ready') {
+      const [name, art] = await Promise.all([
+        myName().catch(() => ''),
+        backend.gameArt?.(LANTERN).catch(() => []) ?? Promise.resolve([]),
+      ]);
+      reply({ type: 'kitt-player', userId, name, isAdmin: isAdmin(), art });
+    } else if (data?.type === 'last-lantern-save-art') {
+      const fail = (error: string) => reply({ type: 'kitt-art-saved', requestId: data.requestId, ok: false, error });
+      if (!isAdmin()) return fail('Only admins can save art.');
+      if (typeof data.artId !== 'string' || typeof data.png !== 'string') return fail('Nothing to save.');
+      try {
+        const version = await backend.saveGameArt!(LANTERN, data.artId, data.png);
+        reply({ type: 'kitt-art-saved', requestId: data.requestId, ok: true, version });
+      } catch (e) {
+        fail(e instanceof Error ? e.message : 'Saving failed.');
+      }
+    }
   };
   window.addEventListener('message', onMessage);
   return () => window.removeEventListener('message', onMessage);

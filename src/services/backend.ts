@@ -77,6 +77,10 @@ export interface Backend {
   vaultRow?(): Promise<{ salt: string; wrapped_key: string; recovery_salt: string; wrapped_key_recovery: string } | null>;
   /** My account's roles (like 'admin'), for features only some accounts get. */
   myRoles?(): Promise<string[]>;
+  /** Art drawn in a game's drawing tool (everyone signed in can read it). */
+  gameArt?(game: string): Promise<{ art_id: string; png: string; version: number }[]>;
+  /** Saves (or replaces) a drawn picture. Only admins are allowed (the database checks). Returns its version. */
+  saveGameArt?(game: string, artId: string, png: string): Promise<number>;
 }
 
 export interface AppNotification {
@@ -341,6 +345,22 @@ class SupabaseBackend implements Backend {
     const { data, error } = await this.client.from('vaults').select('salt, wrapped_key, recovery_salt, wrapped_key_recovery').maybeSingle();
     if (error) throw classify(error);
     return data;
+  }
+
+  async gameArt(game: string) {
+    const { data, error } = await this.client.from('game_art').select('art_id, png, version').eq('game', game);
+    if (error) throw classify(error);
+    return (data ?? []) as { art_id: string; png: string; version: number }[];
+  }
+
+  async saveGameArt(game: string, artId: string, png: string) {
+    const { data, error } = await this.client
+      .from('game_art')
+      .upsert({ game, art_id: artId, png }, { onConflict: 'game,art_id' })
+      .select('version')
+      .single();
+    if (error) throw classify(error);
+    return (data as { version: number }).version;
   }
 
   async myRoles() {
